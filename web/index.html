@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coupled pendula</title>
+<meta name="claude:search" content="An interactive simulation of two pendula joined by a spring, with optional damping and a sinusoidal drive. Pick a preset or move sliders for coupling, length ratio, damping, drive amplitude and drive frequency, then watch the animation, a plot of how fast a nearby twin trajectory separates, and a Poincaré section. A nonlinear dynamics and chaos demo showing beats, limit cycles and strange attractors; the physics runs in WebAssembly compiled from Blood.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: instrument panel. Stage and controls side by side, two diagnostic plots beneath. */
+:root {
+  --bg: #eef0f2;
+  --panel: #ffffff;
+  --ink: #16202a;
+  --muted: #5b6876;
+  --rule: #cfd6dd;
+  --p1: #0b7285;
+  --p2: #d9480f;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #10161c; --panel: #18212a; --ink: #e6ecf1; --muted: #93a1ae; --rule: #2c3945; --p1: #3bc9db; --p2: #ff922b;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10161c; --panel: #18212a; --ink: #e6ecf1; --muted: #93a1ae; --rule: #2c3945; --p1: #3bc9db; --p2: #ff922b;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.45 var(--body); padding: 20px 16px 32px; }
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; font-weight: 600; margin: 0; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+p { margin: 0; }
+.lede { color: var(--muted); max-width: 65ch; }
+header { display: grid; gap: 10px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#note { max-width: 75ch; min-height: 2.9em; }
+.top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr); gap: 16px; }
+.plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 14px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+canvas { display: block; width: 100%; aspect-ratio: 4 / 3; }
+#stage { aspect-ratio: 16 / 10; }
+.readout { display: flex; flex-wrap: wrap; gap: 6px 20px; font: 13px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.readout b { font-weight: 500; color: var(--ink); }
+.controls { gap: 14px; }
+fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.row { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: baseline; }
+.row label { font-size: 14px; }
+.row output { font: 13px var(--mono); font-variant-numeric: tabular-nums; }
+.row input { grid-column: 1 / -1; width: 100%; margin: 2px 0 0; accent-color: var(--p1); }
+.buttons { display: flex; gap: 8px; }
+.cap { font-size: 13px; color: var(--muted); }
+.eq { font: 13px/1.7 var(--mono); overflow-x: auto; white-space: nowrap; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: baseline; }
+#error { border-color: var(--p2); }
+@media (max-width: 760px) { .top, .plots { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Coupled pendula</h1>
+    <p class="lede">Two pendula joined by a spring. With no friction the motion can be regular or chaotic; add damping and a drive and it settles onto a limit cycle or a strange attractor.</p>
+    <div class="presets" role="group" aria-label="Presets" id="presets"></div>
+    <p id="note"></p>
+  </header>
+
+  <div class="panel" id="error" hidden></div>
+
+  <div class="top">
+    <section class="panel" aria-label="Animation">
+      <canvas id="stage" role="img" aria-label="Animation of the two pendula"></canvas>
+      <div class="readout">
+        <span>t <b id="r-t">0.0</b></span>
+        <span>energy <b id="r-e">0.000</b></span>
+        <span id="r-drift-wrap">drift <b id="r-drift">0</b></span>
+        <span>twin growth rate <b id="r-rate">none yet</b></span>
+      </div>
+      <p class="cap"><span class="sw" style="background:var(--p1)"></span>pendulum 1 <span class="sw" style="background:var(--p2);margin-left:10px"></span>pendulum 2 <span class="sw" style="background:var(--muted);margin-left:10px"></span>twin, started 10⁻⁸ rad away</p>
+    </section>
+
+    <aside class="panel controls" aria-label="Controls">
+      <fieldset>
+        <legend>Pendula</legend>
+        <div class="row"><label for="kappa">Coupling κ</label><output id="o-kappa"></output><input type="range" id="kappa" min="0" max="2" step="0.01"></div>
+        <div class="row"><label for="lambda">Length ratio λ = l₂/l₁</label><output id="o-lambda"></output><input type="range" id="lambda" min="0.5" max="2" step="0.01"></div>
+        <div class="row"><label for="th1">Release angle 1</label><output id="o-th1"></output><input type="range" id="th1" min="-180" max="180" step="1"></div>
+        <div class="row"><label for="th2">Release angle 2</label><output id="o-th2"></output><input type="range" id="th2" min="-180" max="180" step="1"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Damping and drive</legend>
+        <div class="row"><label for="zeta">Damping ζ</label><output id="o-zeta"></output><input type="range" id="zeta" min="0" max="0.5" step="0.005"></div>
+        <div class="row"><label for="drive">Drive amplitude A</label><output id="o-drive"></output><input type="range" id="drive" min="0" max="2" step="0.01"></div>
+        <div class="row"><label for="omega">Drive frequency Ω</label><output id="o-omega"></output><input type="range" id="omega" min="0.1" max="3" step="0.001"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Playback</legend>
+        <div class="row"><label for="speed">Speed</label><output id="o-speed"></output><input type="range" id="speed" min="0" max="2.3" step="0.05"></div>
+        <div class="buttons"><button type="button" id="pause">Pause</button><button type="button" id="restart">Restart</button></div>
+      </fieldset>
+    </aside>
+  </div>
+
+  <div class="plots">
+    <section class="panel">
+      <h2>Separation from the twin</h2>
+      <canvas id="div" role="img" aria-label="Distance between the two trajectories against time, on a log scale"></canvas>
+      <p class="cap">Distance in state space between the pendula and their twin. A straight rising line on this log scale is exponential growth, the signature of chaos; its slope is the largest Lyapunov exponent.</p>
+    </section>
+    <section class="panel">
+      <h2 id="sec-title">Poincaré section</h2>
+      <canvas id="sec" role="img" aria-label="Poincaré section"></canvas>
+      <p class="cap" id="sec-cap"></p>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Model</h2>
+    <div class="eq">θ₁″ = −sin θ₁ − 2ζ θ₁′ + κ(θ₂ − θ₁) + A cos Ωt<br>θ₂″ = −sin θ₂ / λ − 2ζ θ₂′ − κ(θ₂ − θ₁) / λ²</div>
+    <p class="cap">Time is measured in units of √(l₁/g) and energy in units of m g l₁. The spring is torsional, so the model stays valid when a pendulum goes over the top. Fourth-order Runge–Kutta, step 0.01. <span id="engine"></span></p>
+  </section>
+</div>
+
+<script type="module">
+const TAU = Math.PI * 2, DEG = Math.PI / 180;
+const $ = id => document.getElementById(id);
+const wrap = x => ((x + Math.PI) % TAU + TAU) % TAU - Math.PI;
+
+const PRESETS = {
+  beats:   { label: 'Beats', kappa: 0.05, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 35, th2: 0, speed: 1,
+             note: 'A weak spring and a small swing. The motion passes slowly from one pendulum to the other and back. The twin stays close.' },
+  regular: { label: 'Regular', kappa: 0.3, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 90, th2: 0, speed: 1.1,
+             note: 'A stiffer spring and a large swing, still regular. The section points fall on a closed curve and the twin drifts away only slowly.' },
+  chaos:   { label: 'Chaos', kappa: 0.3, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 170, th2: -120, speed: 1.1,
+             note: 'The same spring, released from near the top. The twin separates exponentially and the section points scatter over an area instead of a curve.' },
+  limit:   { label: 'Limit cycle', kappa: 0.2, lambda: 1, zeta: 0.1, drive: 0.6, omega: 1.2, th1: 6, th2: 0, speed: 1.2,
+             note: 'Damped and driven. After a transient the motion settles on one closed orbit: the twin converges and the strobe section collapses to a single point.' },
+  strange: { label: 'Strange attractor', kappa: 0.1, lambda: 1, zeta: 0.25, drive: 1.35, omega: 0.667, th1: 6, th2: 0, speed: 1.3,
+             note: 'A stronger, slower drive. The motion never repeats, the twin separates, and the strobe section traces out a strange attractor.' },
+};
+const FIELDS = ['kappa', 'lambda', 'th1', 'th2', 'zeta', 'drive', 'omega', 'speed'];
+const cfg = { preset: 'chaos', ...PRESETS.chaos };
+
+let eng, h, perPeriod, steps, acc, E0, tA, tB, last = 0;
+let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let sx, sy, symax, dt, dv, dEvery, trail;
+
+async function loadEngine() {
+  const bytes = await (await fetch('pendula.wasm')).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const e = instance.exports;
+  e.__wasm_call_ctors?.();
+  const alloc = () => e.blood_alloc(40, 16) >>> 0;
+  const pm = alloc(), pt = alloc(), pp = alloc();
+  const view = p => new Float64Array(e.memory.buffer, p, 5);
+  return {
+    main: () => view(pm), twin: () => view(pt), params: () => view(pp),
+    step(h) { e.pendula_run(pm, 5, pp, 5, h, 1); e.pendula_run(pt, 5, pp, 5, h, 1); },
+    energy: () => e.pendula_energy(pm, 5, pp, 5),
+    size: bytes.byteLength,
+  };
+}
+
+function reset() {
+  const driven = cfg.drive > 0;
+  const period = TAU / cfg.omega;
+  perPeriod = Math.ceil(period / 0.01);
+  h = driven ? period / perPeriod : 0.01;
+  eng.params().set([cfg.kappa, cfg.lambda, cfg.zeta, cfg.drive, cfg.omega]);
+  eng.main().set([0, cfg.th1 * DEG, 0, cfg.th2 * DEG, 0]);
+  eng.twin().set([0, cfg.th1 * DEG + 1e-8, 0, cfg.th2 * DEG, 0]);
+  E0 = eng.energy();
+  steps = 0; acc = 0; tA = tB = null;
+  sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 10; trail = [];
+  $('sec-title').textContent = driven ? 'Strobe section' : 'Poincaré section';
+  $('sec-cap').textContent = driven
+    ? 'Angle and angular velocity of pendulum 1, sampled once per drive period after the first 20 periods. One point is a limit cycle; a few points are a longer cycle; a folded, dusty shape is a strange attractor.'
+    : 'Angle and angular velocity of pendulum 2, recorded each time pendulum 1 swings up through the vertical. Points on a closed curve mean regular motion; points scattered over an area mean chaos.';
+  $('r-drift-wrap').hidden = driven || cfg.zeta > 0;
+}
+
+function advance(n) {
+  const driven = cfg.drive > 0;
+  for (let i = 0; i < n; i++) {
+    const a = eng.main();
+    const s0 = Math.sin(a[1]), th2a = a[3], w2a = a[4];
+    eng.step(h);
+    steps++;
+    const m = eng.main();
+    if (steps % 4 === 0) { trail.push([m[1], m[3]]); if (trail.length > 90) trail.shift(); }
+    if (driven) {
+      if (steps % perPeriod === 0 && steps / perPeriod > 20) addSection(wrap(m[1]), m[2]);
+    } else {
+      const s1 = Math.sin(m[1]);
+      if (s0 < 0 && s1 >= 0 && Math.cos(m[1]) > 0) {
+        const f = -s0 / (s1 - s0);
+        addSection(wrap(th2a + f * (m[3] - th2a)), w2a + f * (m[4] - w2a));
+      }
+    }
+    if (steps % dEvery === 0) {
+      const t = eng.twin();
+      const d = Math.hypot(t[1] - m[1], t[2] - m[2], t[3] - m[3], t[4] - m[4]);
+      if (tA === null && d >= 1e-6) tA = m[0];
+      if (tB === null && d >= 1e-2) tB = m[0];
+      dt.push(m[0]); dv.push(Math.log10(Math.max(d, 1e-12)));
+      if (dt.length > 3000) { dt = dt.filter((_, k) => k % 2 === 0); dv = dv.filter((_, k) => k % 2 === 0); dEvery *= 2; }
+    }
+  }
+}
+
+function addSection(x, y) {
+  if (sx.length >= 30000) return;
+  sx.push(x); sy.push(y);
+  if (Math.abs(y) > symax) symax = Math.ceil(Math.abs(y));
+}
+
+function fit(canvas) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), hh = Math.round(r.height * dpr);
+  if (canvas.width !== w || canvas.height !== hh) { canvas.width = w; canvas.height = hh; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, r.width, r.height);
+  return [ctx, r.width, r.height];
+}
+
+function drawStage(col) {
+  const [ctx, W, H] = fit($('stage'));
+  const big = Math.max(1, cfg.lambda);
+  const L = Math.min(0.44 * H / big, 0.47 * W / (0.55 + big));
+  const py = H / 2, x1 = W / 2 - 0.55 * L, x2 = W / 2 + 0.55 * L;
+  const m = eng.main(), t = eng.twin();
+  const tip = (px, len, th) => [px + len * Math.sin(th), py + len * Math.cos(th)];
+
+  ctx.strokeStyle = col.rule; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x1 - 0.5 * L, py); ctx.lineTo(x2 + 0.5 * L, py); ctx.stroke();
+
+  for (const [px, len, k, c] of [[x1, L, 0, col.p1], [x2, L * cfg.lambda, 1, col.p2]]) {
+    ctx.strokeStyle = c; ctx.lineWidth = 2;
+    for (let i = 1; i < trail.length; i++) {
+      ctx.globalAlpha = 0.5 * i / trail.length;
+      ctx.beginPath(); ctx.moveTo(...tip(px, len, trail[i - 1][k])); ctx.lineTo(...tip(px, len, trail[i][k])); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.strokeStyle = col.muted; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(...tip(x1, 0.35 * L, m[1])); ctx.lineTo(...tip(x2, 0.35 * L, m[3])); ctx.stroke();
+  ctx.setLineDash([]);
+
+  const rod = (px, len, th, c, w, r) => {
+    const [bx, by] = tip(px, len, th);
+    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, by); ctx.stroke();
+    ctx.beginPath(); ctx.arc(bx, by, r, 0, TAU); ctx.fill();
+  };
+  rod(x1, L, t[1], col.muted, 1, 4);
+  rod(x2, L * cfg.lambda, t[3], col.muted, 1, 4);
+  rod(x1, L, m[1], col.p1, 2.5, 9);
+  rod(x2, L * cfg.lambda, m[3], col.p2, 2.5, 9);
+
+  if (cfg.drive > 0) {
+    const push = cfg.drive * Math.cos(cfg.omega * m[0]) / 2;
+    ctx.strokeStyle = col.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x1, py, 16, Math.PI / 2, Math.PI / 2 - push, push > 0); ctx.stroke();
+  }
+  ctx.fillStyle = col.ink;
+  for (const px of [x1, x2]) { ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill(); }
+}
+
+// Shared plot frame: returns mapping functions for the data area.
+function axes(ctx, W, H, col, xr, yr, xt, yt, xl, yl) {
+  const L = 46, R = 20, T = 8, B = 34;
+  const X = v => L + (v - xr[0]) / (xr[1] - xr[0]) * (W - L - R);
+  const Y = v => H - B - (v - yr[0]) / (yr[1] - yr[0]) * (H - T - B);
+  ctx.font = '11px "IBM Plex Mono", monospace'; ctx.lineWidth = 1;
+  ctx.strokeStyle = col.rule; ctx.fillStyle = col.muted;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const [v, s] of xt) { ctx.beginPath(); ctx.moveTo(X(v), T); ctx.lineTo(X(v), H - B); ctx.stroke(); ctx.fillText(s, X(v), H - B + 4); }
+  ctx.fillText(xl, (L + W - R) / 2, H - 14);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const [v, s] of yt) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(W - R, Y(v)); ctx.stroke(); ctx.fillText(s, L - 5, Y(v)); }
+  ctx.save(); ctx.translate(11, (T + H - B) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(yl, 0, 0); ctx.restore();
+  return [X, Y];
+}
+
+function niceStep(span) {
+  const raw = span / 5, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
+}
+
+function drawDivergence(col) {
+  const [ctx, W, H] = fit($('div'));
+  const tmax = Math.max(20, dt.length ? dt[dt.length - 1] : 0), st = niceStep(tmax);
+  const xt = []; for (let v = 0; v <= tmax; v += st) xt.push([v, String(Math.round(v))]);
+  const sup = { '-': '⁻', 0: '⁰', 2: '²', 4: '⁴', 6: '⁶', 8: '⁸' };
+  const yt = [-8, -6, -4, -2, 0].map(v => [v, v === 0 ? '1' : '10' + [...String(v)].map(c => sup[c]).join('')]);
+  const [X, Y] = axes(ctx, W, H, col, [0, tmax], [-9, 1.5], xt, yt, 'time', 'distance');
+  ctx.strokeStyle = col.p1; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i = 0; i < dt.length; i++) { const y = Y(Math.max(dv[i], -9)); i ? ctx.lineTo(X(dt[i]), y) : ctx.moveTo(X(dt[i]), y); }
+  ctx.stroke();
+  if (dt.length) { ctx.fillStyle = col.p1; ctx.beginPath(); ctx.arc(X(dt[dt.length - 1]), Y(Math.max(dv[dv.length - 1], -9)), 3, 0, TAU); ctx.fill(); }
+}
+
+function drawSection(col) {
+  const [ctx, W, H] = fit($('sec'));
+  const driven = cfg.drive > 0, ys = niceStep(2 * symax);
+  const xt = [-180, -90, 0, 90, 180].map(v => [v * DEG, v + '°']);
+  const yt = []; for (let v = -Math.floor(symax / ys) * ys; v <= symax; v += ys) yt.push([v, String(+v.toFixed(2))]);
+  const [X, Y] = axes(ctx, W, H, col, [-Math.PI, Math.PI], [-symax, symax], xt, yt, driven ? 'θ₁' : 'θ₂', driven ? 'ω₁' : 'ω₂');
+  ctx.fillStyle = driven ? col.p1 : col.p2;
+  const r = sx.length < 200 ? 2.5 : 1.2;
+  for (let i = 0; i < sx.length; i++) ctx.fillRect(X(sx[i]) - r / 2, Y(sy[i]) - r / 2, r, r);
+}
+
+function draw() {
+  const css = getComputedStyle(document.documentElement);
+  const col = Object.fromEntries(['ink', 'muted', 'rule', 'p1', 'p2'].map(k => [k, css.getPropertyValue('--' + k).trim()]));
+  drawStage(col); drawDivergence(col); drawSection(col);
+  const E = eng.energy();
+  $('r-t').textContent = eng.main()[0].toFixed(1);
+  $('r-e').textContent = E.toFixed(3);
+  $('r-drift').textContent = (E - E0).toExponential(1);
+  $('r-rate').textContent = tA !== null && tB !== null && tB > tA ? '≈ ' + (Math.log(1e4) / (tB - tA)).toFixed(2) : 'none yet';
+}
+
+function frame(now) {
+  const elapsed = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) {
+    acc += 10 ** cfg.speed * elapsed;
+    const n = Math.min(4000, Math.floor(acc / h));
+    acc -= n * h;
+    advance(n);
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+const FMT = { th1: v => v + '°', th2: v => v + '°', omega: v => (+v).toFixed(3), speed: v => (10 ** v).toFixed(v < 1 ? 1 : 0) + ' /s', zeta: v => (+v).toFixed(3) };
+function syncControls() {
+  for (const f of FIELDS) { $(f).value = cfg[f]; $('o-' + f).textContent = (FMT[f] || (v => (+v).toFixed(2)))(cfg[f]); }
+  for (const b of $('presets').children) b.setAttribute('aria-pressed', String(b.dataset.key === cfg.preset));
+  $('note').textContent = PRESETS[cfg.preset]?.note || 'Custom settings. Every change restarts the run from the release angles.';
+  $('pause').textContent = paused ? 'Play' : 'Pause';
+}
+
+function start(saved) {
+  if (saved && typeof saved.kappa === 'number') Object.assign(cfg, saved);
+  for (const [key, p] of Object.entries(PRESETS)) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = p.label; b.dataset.key = key;
+    b.onclick = () => { Object.assign(cfg, p, { preset: key }); delete cfg.label; delete cfg.note; reset(); syncControls(); };
+    $('presets').append(b);
+  }
+  for (const f of FIELDS) $(f).oninput = e => {
+    cfg[f] = +e.target.value;
+    if (f !== 'speed') { cfg.preset = ''; reset(); }
+    syncControls();
+  };
+  $('pause').onclick = () => { paused = !paused; syncControls(); };
+  $('restart').onclick = () => { reset(); };
+  $('engine').textContent = `The physics is a ${(eng.size / 1024).toFixed(0)} KB WebAssembly module compiled from Blood.`;
+  reset(); syncControls();
+  requestAnimationFrame(t => { last = t; frame(t); });
+}
+
+const hot = window.claude?.hot;
+try {
+  eng = await loadEngine();
+  hot?.snapshot(() => cfg);
+  hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
+} catch (err) {
+  const box = $('error');
+  box.hidden = false;
+  box.textContent = 'The simulation could not start because the WebAssembly module did not load (' + err.message + '). Nothing below will move.';
+}
+</script>
+</body>
+</html>

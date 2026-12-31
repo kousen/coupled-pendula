@@ -1,0 +1,142 @@
+/// Two pendula hanging side by side, joined by a coupling element.
+/// Pendulum 1 can be driven by a sinusoidal torque; both joints have viscous damping.
+///
+/// Units: time in sqrt(l1/g), energy in m*g*l1 (equal masses).
+namespace pendula
+
+@derive(Copy)
+pub struct Params {
+    /// Coupling strength: spring stiffness relative to gravity.
+    pub kappa: f64
+    /// Length ratio l2/l1 (detuning).
+    pub lambda: f64
+    /// Viscous damping on each joint.
+    pub zeta: f64
+    /// Drive torque amplitude on pendulum 1.
+    pub drive: f64
+    /// Drive frequency.
+    pub omega: f64
+}
+
+/// Time, angles and angular velocities. Also used to hold time derivatives.
+@derive(Copy)
+pub struct State {
+    pub t: f64
+    pub th1: f64
+    pub w1: f64
+    pub th2: f64
+    pub w2: f64
+}
+
+/// Torque the coupling element puts on pendulum 1, per unit m*g*l1.
+/// Pendulum 2 feels the equal and opposite torque.
+pub fn coupling_torque(p: Params, th1: f64, th2: f64) -> f64 {
+    // Torsional spring. A linear spring between the rods agrees at small angles.
+    p.kappa * (th2 - th1)
+}
+
+/// Potential energy stored in the coupling element, per unit m*g*l1.
+/// Must be the potential whose gradient is `coupling_torque`, or energy drifts.
+pub fn coupling_energy(p: Params, th1: f64, th2: f64) -> f64 {
+    0.5 * p.kappa * (th2 - th1) * (th2 - th1)
+}
+
+/// Total mechanical energy. Constant when zeta and drive are both zero.
+pub fn energy(p: Params, s: State) -> f64 {
+    0.5 * s.w1 * s.w1 + 0.5 * p.lambda * p.lambda * s.w2 * s.w2 + (1.0 - std.f64.cos(s.th1)) + p.lambda * (1.0 - std.f64.cos(s.th2)) + coupling_energy(p, s.th1, s.th2)
+}
+
+fn deriv(p: Params, s: State) -> State {
+    let tau = coupling_torque(p, s.th1, s.th2)
+    State {
+        t: 1.0,
+        th1: s.w1,
+        w1: -std.f64.sin(s.th1) - 2.0 * p.zeta * s.w1 + tau + p.drive * std.f64.cos(p.omega * s.t),
+        th2: s.w2,
+        w2: -std.f64.sin(s.th2) / p.lambda - 2.0 * p.zeta * s.w2 - tau / (p.lambda * p.lambda),
+    }
+}
+
+/// s + h * k
+fn nudge(s: State, k: State, h: f64) -> State {
+    State {
+        t: s.t + h * k.t,
+        th1: s.th1 + h * k.th1,
+        w1: s.w1 + h * k.w1,
+        th2: s.th2 + h * k.th2,
+        w2: s.w2 + h * k.w2,
+    }
+}
+
+/// One classical fourth-order Runge-Kutta step of size h.
+pub fn step(p: Params, s: State, h: f64) -> State {
+    let k1 = deriv(p, s)
+    let k2 = deriv(p, nudge(s, k1, h / 2.0))
+    let k3 = deriv(p, nudge(s, k2, h / 2.0))
+    let k4 = deriv(p, nudge(s, k3, h))
+    let sum = nudge(nudge(nudge(k1, k2, 2.0), k3, 2.0), k4, 1.0)
+    nudge(s, sum, h / 6.0)
+}
+
+/// n steps of size h.
+pub fn run(p: Params, s: State, h: f64, n: u64) -> State {
+    let out = s
+    for i in 0..n {
+        out = step(p, out, h)
+    }
+    out
+}
+
+fn free(kappa: f64, lambda: f64) -> Params {
+    Params { kappa, lambda, zeta: 0.0, drive: 0.0, omega: 0.0 }
+}
+
+fn at_rest(th1: f64, th2: f64) -> State {
+    State { t: 0.0, th1, w1: 0.0, th2, w2: 0.0 }
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) < tol
+}
+
+test "small swing of one pendulum has period 2 pi" {
+    let p = free(0.0, 1.0)
+    let end = run(p, at_rest(0.01, 0.0), std.f64.TAU / 1000.0, 1000)
+    assert near(end.th1, 0.01, 1.0e-6)
+}
+
+test "energy is conserved at large amplitude without damping or drive" {
+    let p = free(0.5, 1.3)
+    let start = at_rest(2.5, -1.0)
+    let end = run(p, start, 0.01, 10000)
+    assert near(energy(p, end), energy(p, start), 1.0e-6)
+}
+
+test "anti-phase mode of equal pendula has frequency squared 1 + 2 kappa" {
+    let kappa = 0.5
+    let p = free(kappa, 1.0)
+    let period = std.f64.TAU / std.f64.sqrt(1.0 + 2.0 * kappa)
+    let end = run(p, at_rest(0.01, -0.01), period / 1000.0, 1000)
+    assert near(end.th1, 0.01, 1.0e-6)
+    assert near(end.th2, -0.01, 1.0e-6)
+}
+
+/// Host entry point: advance `state` (t, th1, w1, th2, w2) in place by n steps of size h.
+/// `params` is (kappa, lambda, zeta, drive, omega).
+@export("pendula_run")
+pub fn export_run(mut state: [f64], params: [f64], h: f64, n: u32) {
+    let p = Params { kappa: params[0], lambda: params[1], zeta: params[2], drive: params[3], omega: params[4] }
+    let s = run(p, State { t: state[0], th1: state[1], w1: state[2], th2: state[3], w2: state[4] }, h, n.to_u64())
+    state[0] = s.t
+    state[1] = s.th1
+    state[2] = s.w1
+    state[3] = s.th2
+    state[4] = s.w2
+}
+
+/// Host entry point: total energy for `state` and `params`, laid out as in `pendula_run`.
+@export("pendula_energy")
+pub fn export_energy(state: [f64], params: [f64]) -> f64 {
+    let p = Params { kappa: params[0], lambda: params[1], zeta: params[2], drive: params[3], omega: params[4] }
+    energy(p, State { t: state[0], th1: state[1], w1: state[2], th2: state[3], w2: state[4] })
+}
