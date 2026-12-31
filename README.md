@@ -7,7 +7,7 @@ strange attractor.
 **Live demo:** https://kousen.github.io/coupled-pendula/
 
 The physics is written in [Blood](https://github.com/anomalyco/blood) and compiled to
-an 11 KB WebAssembly module. The page only draws; every number comes from the Blood code.
+a 16 KB WebAssembly module. The page only draws; every number comes from the Blood code.
 
 ## Model
 
@@ -30,15 +30,20 @@ The integrator is fixed-step fourth-order Runge–Kutta.
 
 ## Layout
 
-- `lib.blood`: the model, the integrator, the tests and the two exported entry points.
-- `web/index.html`: the page.
-- `web/pendula.wasm`: the built module, committed so the site needs no build step.
+- `lib.blood`: the model, the integrator, the diagnostics (section points, twin
+  separation, growth rate), the preset numbers and the entry points the page calls.
+- `lib_tests.blood`: the tests.
+- `web/index.html`: the page. It draws and handles the controls; it does no physics.
+- `web/pendula.wasm`: the built module, committed so the page can be served locally
+  without a build. The deploy workflow rebuilds it from source.
 - `build.sh`: rebuilds the module.
+
+Every push to `main` runs the tests, rebuilds the module and deploys the site.
 
 ## Working on it
 
 ```sh
-blood test     # 14 tests: periods, energy, damping, drive, integrator order, presets
+blood test     # periods, energy, damping, drive, integrator order, sections, presets
 ./build.sh     # needs wasm-ld (Homebrew: brew install lld)
 python3 -m http.server --directory web
 ```

@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Test and deploy to GitHub Pages
 
 on:
   push:
@@ -22,6 +22,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Blood and the WebAssembly linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.29/tools/install/install.sh | sh -s -- --version 0.0.29
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=$(command -v wasm-ld || ls /usr/bin/wasm-ld-* | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Test
+        run: blood test
+      - name: Build the WebAssembly module from source
+        run: ./build.sh
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

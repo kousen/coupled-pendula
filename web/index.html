@@ -128,7 +128,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
   <section class="panel">
     <h2>Model</h2>
     <div class="eq">θ₁″ = −sin θ₁ − 2ζ θ₁′ + κ(θ₂ − θ₁) + A cos Ωt<br>θ₂″ = −sin θ₂ / λ − 2ζ θ₂′ − κ(θ₂ − θ₁) / λ²</div>
-    <p class="cap">Time is measured in units of √(l₁/g) and energy in units of m g l₁. The spring is torsional, so the model stays valid when a pendulum goes over the top. Fourth-order Runge–Kutta, step 0.01. <span id="engine"></span></p>
+    <p class="cap">Time is measured in units of √(l₁/g) and energy in units of m g l₁. The spring is torsional, so the model stays valid when a pendulum goes over the top. Fourth-order Runge–Kutta, step 0.01, shortened slightly when driven so that a whole number of steps fits one drive period. <span id="engine"></span></p>
   </section>
 </div>
 
@@ -137,56 +137,66 @@ const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const $ = id => document.getElementById(id);
 const wrap = x => ((x + Math.PI) % TAU + TAU) % TAU - Math.PI;
 
-const PRESETS = {
-  beats:   { label: 'Beats', kappa: 0.05, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 35, th2: 0, speed: 1,
-             note: 'A weak spring and a small swing. The motion passes slowly from one pendulum to the other and back. The twin stays close.' },
-  regular: { label: 'Regular', kappa: 0.3, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 90, th2: 0, speed: 1.1,
-             note: 'A stiffer spring and a large swing, still regular. The section points fall on a closed curve and the twin drifts away only slowly.' },
-  chaos:   { label: 'Chaos', kappa: 0.3, lambda: 1, zeta: 0, drive: 0, omega: 1, th1: 170, th2: -120, speed: 1.1,
-             note: 'The same spring, released from near the top. The twin separates exponentially and the section points scatter over an area instead of a curve.' },
-  limit:   { label: 'Limit cycle', kappa: 0.2, lambda: 1, zeta: 0.1, drive: 0.6, omega: 1.2, th1: 6, th2: 0, speed: 1.2,
-             note: 'Damped and driven. After a transient the motion settles on one closed orbit: the twin converges and the strobe section collapses to a single point.' },
-  strange: { label: 'Strange attractor', kappa: 0.1, lambda: 1, zeta: 0.25, drive: 1.35, omega: 0.667, th1: 6, th2: 0, speed: 1.3,
-             note: 'A stronger, slower drive. The motion never repeats, the twin separates, and the strobe section traces out a strange attractor.' },
-};
+// Labels and notes for the presets. The numbers come from preset(i) in lib.blood, in this order.
+const PRESETS = [
+  { key: 'beats', label: 'Beats', speed: 1,
+    note: 'A weak spring and a small swing. The motion passes slowly from one pendulum to the other and back. The twin stays close.' },
+  { key: 'regular', label: 'Regular', speed: 1.1,
+    note: 'A stiffer spring and a large swing, still regular. The section points fall on a closed curve and the twin drifts away only slowly.' },
+  { key: 'chaos', label: 'Chaos', speed: 1.1,
+    note: 'The same spring, released from near the top. The twin separates exponentially and the section points scatter over an area instead of a curve.' },
+  { key: 'limit', label: 'Limit cycle', speed: 1.2,
+    note: 'Damped and driven. After a transient the motion settles on one closed orbit: the twin converges and the strobe section collapses to a single point.' },
+  { key: 'strange', label: 'Strange attractor', speed: 1.3,
+    note: 'A stronger, slower drive. The motion never repeats, the twin separates, and the strobe section traces out a strange attractor.' },
+];
 const FIELDS = ['kappa', 'lambda', 'th1', 'th2', 'zeta', 'drive', 'omega', 'speed'];
-const cfg = { preset: 'chaos', ...PRESETS.chaos };
+const cfg = { preset: 'chaos' };
 
-let eng, h, perPeriod, steps, acc, E0, last = 0;
+let eng, h, acc, E0, last = 0;
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let sx, sy, symax, dt, dv, dEvery, trail;
+// Plot buffers: section points, twin separation over time, recent bob angles.
+let sx, sy, symax, dt, dv, dEvery, chunks, trail;
 
+// The physics lives in lib.blood. Slices cross the boundary as (pointer, length).
 async function loadEngine() {
   const bytes = await (await fetch('pendula.wasm')).arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const e = instance.exports;
   e.__wasm_call_ctors?.();
-  const alloc = () => e.blood_alloc(40, 16) >>> 0;
-  const pm = alloc(), pt = alloc(), pp = alloc();
-  const view = p => new Float64Array(e.memory.buffer, p, 5);
+  const alloc = n => e.blood_alloc(8 * n, 16) >>> 0;
+  const state = alloc(5), twin = alloc(5), params = alloc(5), out = alloc(8), pre = alloc(7);
+  const view = (p, n) => new Float64Array(e.memory.buffer, p, n);
   return {
-    main: () => view(pm), twin: () => view(pt), params: () => view(pp),
-    step(h) { e.pendula_run(pm, 5, pp, 5, h, 1); e.pendula_run(pt, 5, pp, 5, h, 1); },
-    energy: () => e.pendula_energy(pm, 5, pp, 5),
-    growth: (h, every, rounds) => e.pendula_growth(pm, 5, pp, 5, h, every, rounds),
     size: bytes.byteLength,
+    main: () => view(state, 5),
+    twin: () => view(twin, 5),
+    setParams: c => view(params, 5).set([c.kappa, c.lambda, c.zeta, c.drive, c.omega]),
+    start: (th1, th2) => e.pendula_start(state, 5, twin, 5, th1, th2),
+    stepSize: () => e.pendula_step_size(params, 5),
+    // Advances both trajectories; returns the section points found as x, y, x, y, ...
+    advance: n => view(out, 2 * e.pendula_advance(state, 5, twin, 5, params, 5, n, out, 8)),
+    separation: () => e.pendula_separation(state, 5, twin, 5),
+    energy: () => e.pendula_energy(state, 5, params, 5),
+    growth: span => e.pendula_growth(state, 5, params, 5, span),
+    preset(i) {
+      if (!e.pendula_preset(i, pre, 7)) return null;
+      const [kappa, lambda, zeta, drive, omega, th1, th2] = view(pre, 7);
+      return { kappa, lambda, zeta, drive, omega, th1, th2 };
+    },
   };
 }
 
 function reset() {
   const driven = cfg.drive > 0;
-  const period = TAU / cfg.omega;
-  perPeriod = Math.ceil(period / 0.01);
-  h = driven ? period / perPeriod : 0.01;
-  eng.params().set([cfg.kappa, cfg.lambda, cfg.zeta, cfg.drive, cfg.omega]);
-  eng.main().set([0, cfg.th1 * DEG, 0, cfg.th2 * DEG, 0]);
-  eng.twin().set([0, cfg.th1 * DEG + 1e-8, 0, cfg.th2 * DEG, 0]);
+  eng.setParams(cfg);
+  eng.start(cfg.th1, cfg.th2);
+  h = eng.stepSize();
   E0 = eng.energy();
-  steps = 0; acc = 0;
-  const every = driven ? perPeriod : 100;
-  const rate = eng.growth(h, every, Math.ceil(400 / (h * every)));
+  acc = 0; chunks = 0;
+  const rate = eng.growth(400);
   $('r-rate').textContent = (rate > 0 ? '+' : '') + rate.toFixed(2) + (rate > 0.03 ? ' chaotic' : rate < -0.01 ? ' converging' : ' regular');
-  sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 10; trail = [];
+  sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 3; trail = [];
   $('sec-title').textContent = driven ? 'Strobe section' : 'Poincaré section';
   $('sec-cap').textContent = driven
     ? 'Angle and angular velocity of pendulum 1, sampled once per drive period after the first 20 periods. One point is a limit cycle; a few points are a longer cycle; a folded, dusty shape is a strange attractor.'
@@ -194,37 +204,22 @@ function reset() {
   $('r-drift-wrap').hidden = driven || cfg.zeta > 0;
 }
 
+// Advance n steps in chunks of 4, filling the plot buffers after each chunk.
 function advance(n) {
-  const driven = cfg.drive > 0;
-  for (let i = 0; i < n; i++) {
-    const a = eng.main();
-    const s0 = Math.sin(a[1]), th2a = a[3], w2a = a[4];
-    eng.step(h);
-    steps++;
-    const m = eng.main();
-    if (steps % 4 === 0) { trail.push([m[1], m[3]]); if (trail.length > 90) trail.shift(); }
-    if (driven) {
-      if (steps % perPeriod === 0 && steps / perPeriod > 20) addSection(wrap(m[1]), m[2]);
-    } else {
-      const s1 = Math.sin(m[1]);
-      if (s0 < 0 && s1 >= 0 && Math.cos(m[1]) > 0) {
-        const f = -s0 / (s1 - s0);
-        addSection(wrap(th2a + f * (m[3] - th2a)), w2a + f * (m[4] - w2a));
-      }
+  for (let done = 0; done < n; done += 4) {
+    const pts = eng.advance(Math.min(4, n - done));
+    for (let i = 0; i < pts.length && sx.length < 30000; i += 2) {
+      sx.push(pts[i]); sy.push(pts[i + 1]);
+      if (Math.abs(pts[i + 1]) > symax) symax = Math.ceil(Math.abs(pts[i + 1]));
     }
-    if (steps % dEvery === 0) {
-      const t = eng.twin();
-      const d = Math.hypot(t[1] - m[1], t[2] - m[2], t[3] - m[3], t[4] - m[4]);
-      dt.push(m[0]); dv.push(Math.log10(Math.max(d, 1e-12)));
+    const m = eng.main();
+    trail.push([m[1], m[3]]);
+    if (trail.length > 90) trail.shift();
+    if (++chunks % dEvery === 0) {
+      dt.push(m[0]); dv.push(Math.log10(Math.max(eng.separation(), 1e-12)));
       if (dt.length > 3000) { dt = dt.filter((_, k) => k % 2 === 0); dv = dv.filter((_, k) => k % 2 === 0); dEvery *= 2; }
     }
   }
-}
-
-function addSection(x, y) {
-  if (sx.length >= 30000) return;
-  sx.push(x); sy.push(y);
-  if (Math.abs(y) > symax) symax = Math.ceil(Math.abs(y));
 }
 
 function fit(canvas) {
@@ -352,18 +347,20 @@ const FMT = { th1: v => v + '°', th2: v => v + '°', omega: v => (+v).toFixed(3
 function syncControls() {
   for (const f of FIELDS) { $(f).value = cfg[f]; $('o-' + f).textContent = (FMT[f] || (v => (+v).toFixed(2)))(cfg[f]); }
   for (const b of $('presets').children) b.setAttribute('aria-pressed', String(b.dataset.key === cfg.preset));
-  $('note').textContent = PRESETS[cfg.preset]?.note || 'Custom settings. Every change restarts the run from the release angles.';
+  $('note').textContent = PRESETS.find(p => p.key === cfg.preset)?.note || 'Custom settings. Every change restarts the run from the release angles.';
   $('pause').textContent = paused ? 'Play' : 'Pause';
 }
 
 function start(saved) {
-  if (saved && typeof saved.kappa === 'number') Object.assign(cfg, saved);
-  for (const [key, p] of Object.entries(PRESETS)) {
+  const apply = (p, i) => Object.assign(cfg, eng.preset(i), { speed: p.speed, preset: p.key });
+  PRESETS.forEach((p, i) => {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = p.label; b.dataset.key = key;
-    b.onclick = () => { Object.assign(cfg, p, { preset: key }); delete cfg.label; delete cfg.note; reset(); syncControls(); };
+    b.type = 'button'; b.textContent = p.label; b.dataset.key = p.key;
+    b.onclick = () => { apply(p, i); reset(); syncControls(); };
     $('presets').append(b);
-  }
+  });
+  apply(PRESETS[2], 2);
+  if (saved && typeof saved.kappa === 'number') Object.assign(cfg, saved);
   for (const f of FIELDS) $(f).oninput = e => {
     cfg[f] = +e.target.value;
     if (f !== 'speed') { cfg.preset = ''; reset(); }

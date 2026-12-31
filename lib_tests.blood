@@ -1,0 +1,233 @@
+namespace pendula
+
+fn free(kappa: f64, lambda: f64) -> Params {
+    Params { kappa, lambda, zeta: 0.0, drive: 0.0, omega: 0.0 }
+}
+
+fn at_rest(th1: f64, th2: f64) -> State {
+    State { t: 0.0, th1, w1: 0.0, th2, w2: 0.0 }
+}
+
+fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) < tol
+}
+
+/// Error in pendulum 1's angle and velocity together, so a turning point can't hide it.
+fn miss(got: State, want: State) -> f64 {
+    std.f64.hypot(got.th1 - want.th1, got.w1 - want.w1)
+}
+
+fn same(a: State, b: State) -> bool {
+    a.t == b.t && a.th1 == b.th1 && a.w1 == b.w1 && a.th2 == b.th2 && a.w2 == b.w2
+}
+
+/// Growth rate of preset i. NaN for a missing preset, which fails any comparison.
+fn rate_of(i: u64) -> f64 {
+    let .Some(pr) = preset(i) else { return std.f64.NAN }
+    growth_rate(pr.params, release(pr.th1, pr.th2), 600.0)
+}
+
+// ---- Model ----
+
+test "small swing of one pendulum has period 2 pi" {
+    let p = free(0.0, 1.0)
+    let end = run(p, at_rest(0.01, 0.0), std.f64.TAU / 1000.0, 1000)
+    assert near(end.th1, 0.01, 1.0e-6)
+}
+
+test "pendulum 2 alone has period 2 pi sqrt lambda" {
+    let p = free(0.0, 1.44)
+    let end = run(p, at_rest(0.0, 0.01), std.f64.TAU * 1.2 / 1000.0, 1000)
+    assert near(end.th2, 0.01, 1.0e-6)
+}
+
+test "energy is conserved at large amplitude without damping or drive" {
+    let p = free(0.5, 1.3)
+    let start = at_rest(2.5, -1.0)
+    let end = run(p, start, 0.01, 10000)
+    assert near(energy(p, end), energy(p, start), 1.0e-6)
+}
+
+test "energy is conserved for any release angles, spring and length ratio" (seed: u64, mut random: std.Tape) {
+    let kappa = random.pick(2001).to_f64() / 1000.0
+    let lambda = 0.5 + random.pick(1501).to_f64() / 1000.0
+    let p = free(kappa, lambda)
+    let start = release(random.pick(361).to_f64() - 180.0, random.pick(361).to_f64() - 180.0)
+    let before = energy(p, start)
+    let after = energy(p, run(p, start, 0.005, 2000))
+    assert near(after, before, 1.0e-6 * (1.0 + before))
+}
+
+test "anti-phase mode of equal pendula has frequency squared 1 + 2 kappa" {
+    let kappa = 0.5
+    let p = free(kappa, 1.0)
+    let period = std.f64.TAU / std.f64.sqrt(1.0 + 2.0 * kappa)
+    let end = run(p, at_rest(0.01, -0.01), period / 1000.0, 1000)
+    assert near(end.th1, 0.01, 1.0e-6)
+    assert near(end.th2, -0.01, 1.0e-6)
+}
+
+test "damped small swing follows the linear decay" {
+    let zeta = 0.05
+    let p = Params { zeta, ..free(0.0, 1.0) }
+    let t = 10.0
+    let end = run(p, at_rest(0.001, 0.0), t / 1000.0, 1000)
+    let wd = std.f64.sqrt(1.0 - zeta * zeta)
+    let want = 0.001 * std.f64.exp(-zeta * t) * (std.f64.cos(wd * t) + zeta / wd * std.f64.sin(wd * t))
+    assert near(end.th1, want, 1.0e-8)
+}
+
+test "small drive gives the linear steady-state amplitude" {
+    let zeta = 0.2
+    let drive = 0.001
+    let omega = 1.5
+    let p = Params { zeta, drive, omega, ..free(0.0, 1.0) }
+    let h = std.f64.TAU / omega / 1000.0
+    let s = run(p, at_rest(0.0, 0.0), h, 30000)
+    let peak = 0.0
+    for i in 0..1000 {
+        s = step(p, s, h)
+        peak = std.f64.max(peak, std.f64.abs(s.th1))
+    }
+    let gap = 1.0 - omega * omega
+    let want = drive / std.f64.sqrt(gap * gap + 4.0 * zeta * zeta * omega * omega)
+    assert near(peak / want, 1.0, 1.0e-4)
+}
+
+// ---- Integrator ----
+
+test "halving the step cuts the error about sixteen times" {
+    let p = free(0.0, 1.0)
+    let start = at_rest(1.0, 0.0)
+    let exact = run(p, start, 0.0015625, 6400)
+    let coarse = miss(run(p, start, 0.05, 200), exact)
+    let fine = miss(run(p, start, 0.025, 400), exact)
+    assert coarse / fine > 14.0 && coarse / fine < 18.0
+}
+
+test "undriven step size is the base step" {
+    assert step_size(free(0.3, 1.0)) == 0.01
+    assert !driven(Params { drive: 0.5, ..free(0.3, 1.0) })
+}
+
+test "driven step size fits a whole number of steps into one drive period" {
+    let p = Params { drive: 0.6, omega: 1.2, ..free(0.2, 1.0) }
+    let h = step_size(p)
+    assert h <= 0.01 && h > 0.0099
+    assert near(h * steps_per_period(p).to_f64(), std.f64.TAU / 1.2, 1.0e-12)
+}
+
+// ---- Diagnostics ----
+
+test "wrap brings angles into minus pi to pi" {
+    assert near(wrap(1.5 * std.f64.PI), -0.5 * std.f64.PI, 1.0e-12)
+    assert near(wrap(-7.0 * std.f64.TAU + 0.25), 0.25, 1.0e-12)
+}
+
+test "section records pendulum 2 where pendulum 1 swings up through the vertical" {
+    let p = free(0.3, 1.0)
+    let before = State { t: 0.0, th1: -0.01, w1: 1.0, th2: 1.0, w2: 2.0 }
+    let after = State { t: 0.04, th1: 0.03, w1: 1.0, th2: 1.4, w2: 2.4 }
+    let .Some(pt) = section_point(p, before, after) else {
+        assert false
+        return
+    }
+    assert near(pt.x, 1.1, 1.0e-3) && near(pt.y, 2.1, 1.0e-3)
+}
+
+test "section ignores a downward pass and a pass over the top" {
+    let p = free(0.3, 1.0)
+    let down = section_point(p, at_rest(0.01, 0.0), at_rest(-0.01, 0.0))
+    let over = section_point(p, at_rest(std.f64.PI + 0.01, 0.0), at_rest(std.f64.PI - 0.01, 0.0))
+    assert down.is_none() && over.is_none()
+}
+
+test "strobe section of the limit cycle preset settles on one repeated point" {
+    let .Some(pr) = preset(3) else {
+        assert false
+        return
+    }
+    let s = release(pr.th1, pr.th2)
+    let twin = twin_of(s)
+    let out: Vec<f64> = Vec.filled(64, 0.0)
+    let count = advance(pr.params, mut s, mut twin, 40 * steps_per_period(pr.params), mut out)
+    assert count == 20
+    assert near(out[36], out[38], 1.0e-6) && near(out[37], out[39], 1.0e-6)
+}
+
+test "advance moves both trajectories exactly as run does" {
+    let p = free(0.3, 1.2)
+    let start = release(100.0, -40.0)
+    let s = start
+    let twin = twin_of(start)
+    let out: Vec<f64> = Vec.filled(8, 0.0)
+    advance(p, mut s, mut twin, 250, mut out)
+    assert same(s, run(p, start, 0.01, 250))
+    assert same(twin, run(p, twin_of(start), 0.01, 250))
+}
+
+test "advance drops section points that do not fit" {
+    let p = free(0.3, 1.0)
+    let s = release(90.0, 0.0)
+    let twin = twin_of(s)
+    let out: Vec<f64> = Vec.filled(4, 0.0)
+    assert advance(p, mut s, mut twin, 20000, mut out) == 2
+}
+
+// ---- Presets: each test holds a preset to what the page says about it ----
+
+test "there are exactly five presets" {
+    assert preset(4).is_some() && preset(5).is_none()
+}
+
+test "beats preset barely separates" {
+    assert rate_of(0) < 0.03
+}
+
+test "regular preset barely separates" {
+    assert rate_of(1) < 0.03
+}
+
+test "chaos preset separates exponentially" {
+    assert rate_of(2) > 0.1
+}
+
+test "limit cycle preset pulls the twin back in" {
+    assert rate_of(3) < -0.05
+}
+
+test "strange attractor preset separates exponentially" {
+    assert rate_of(4) > 0.05
+}
+
+// ---- Host entry points ----
+
+test "entry points agree with the library functions" {
+    let p = Params { kappa: 0.3, lambda: 1.2, zeta: 0.05, drive: 0.4, omega: 0.9 }
+    let params: Vec<f64> = [0.3, 1.2, 0.05, 0.4, 0.9]
+    let state: Vec<f64> = Vec.filled(5, 0.0)
+    let twin: Vec<f64> = Vec.filled(5, 0.0)
+    let out: Vec<f64> = Vec.filled(8, 0.0)
+    let start = release(30.0, -20.0)
+
+    export_start(mut state, mut twin, 30.0, -20.0)
+    assert same(state_of(state), start) && same(state_of(twin), twin_of(start))
+    assert export_step_size(params) == step_size(p)
+    assert export_energy(state, params) == energy(p, start)
+    assert export_growth(state, params, 50.0) == growth_rate(p, start, 50.0)
+    assert export_separation(state, twin) == separation(start, twin_of(start))
+
+    let s = start
+    let t = twin_of(start)
+    let want: Vec<f64> = Vec.filled(8, 0.0)
+    let count = advance(p, mut s, mut t, 300, mut want)
+    assert export_advance(mut state, mut twin, params, 300, mut out).to_u64() == count
+    assert same(state_of(state), s) && same(state_of(twin), t)
+}
+
+test "preset entry point writes the preset in page order" {
+    let out: Vec<f64> = Vec.filled(7, 0.0)
+    assert export_preset(4, mut out) == 1
+    assert out[0] == 0.1 && out[1] == 1.0 && out[2] == 0.25 && out[3] == 1.35 && out[4] == 0.667 && out[5] == 6.0 && out[6] == 0.0
+    assert export_preset(5, mut out) == 0
+}
