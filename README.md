@@ -42,3 +42,7 @@ blood test     # small-swing period, energy conservation, anti-phase mode freque
 ./build.sh     # needs wasm-ld (Homebrew: brew install lld)
 python3 -m http.server --directory web
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
