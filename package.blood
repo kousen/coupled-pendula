@@ -1,5 +1,5 @@
 Package {
     name: "pendula"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["pendula_run", "pendula_energy"] }
+    ffi: Ffi { symbols: ["pendula_run", "pendula_energy", "pendula_growth"] }
 }

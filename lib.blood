@@ -87,12 +87,73 @@ pub fn run(p: Params, s: State, h: f64, n: u64) -> State {
     out
 }
 
+/// Estimate of the largest Lyapunov exponent: the average exponential rate, per unit
+/// time, at which a twin started 1e-8 away separates. The twin is pulled back to that
+/// distance every `every` steps, for `rounds` rounds. Positive means chaos.
+pub fn growth_rate(p: Params, s: State, h: f64, every: u64, rounds: u64) -> f64 {
+    let d0 = 1.0e-8
+    let a = s
+    let b = State { th1: s.th1 + d0, ..s }
+    let sum = 0.0
+    for i in 0..rounds {
+        a = run(p, a, h, every)
+        b = run(p, b, h, every)
+        let gap = nudge(b, a, -1.0)
+        let d = std.f64.max(std.f64.sqrt(gap.th1 * gap.th1 + gap.w1 * gap.w1 + gap.th2 * gap.th2 + gap.w2 * gap.w2), 1.0e-300)
+        sum += std.f64.ln(d / d0)
+        b = nudge(a, gap, d0 / d)
+    }
+    sum / (rounds.to_f64() * every.to_f64() * h)
+}
+
+// Host entry points. `state` is (t, th1, w1, th2, w2); `params` is (kappa, lambda, zeta, drive, omega).
+
+fn params_of(v: [f64]) -> Params {
+    Params { kappa: v[0], lambda: v[1], zeta: v[2], drive: v[3], omega: v[4] }
+}
+
+fn state_of(v: [f64]) -> State {
+    State { t: v[0], th1: v[1], w1: v[2], th2: v[3], w2: v[4] }
+}
+
+/// Advance `state` in place by n steps of size h.
+@export("pendula_run")
+pub fn export_run(mut state: [f64], params: [f64], h: f64, n: u32) {
+    let s = run(params_of(params), state_of(state), h, n.to_u64())
+    state[0] = s.t
+    state[1] = s.th1
+    state[2] = s.w1
+    state[3] = s.th2
+    state[4] = s.w2
+}
+
+/// Total energy.
+@export("pendula_energy")
+pub fn export_energy(state: [f64], params: [f64]) -> f64 {
+    energy(params_of(params), state_of(state))
+}
+
+/// Growth rate of a twin trajectory; see `growth_rate`.
+@export("pendula_growth")
+pub fn export_growth(state: [f64], params: [f64], h: f64, every: u32, rounds: u32) -> f64 {
+    growth_rate(params_of(params), state_of(state), h, every.to_u64(), rounds.to_u64())
+}
+
 fn free(kappa: f64, lambda: f64) -> Params {
     Params { kappa, lambda, zeta: 0.0, drive: 0.0, omega: 0.0 }
 }
 
 fn at_rest(th1: f64, th2: f64) -> State {
     State { t: 0.0, th1, w1: 0.0, th2, w2: 0.0 }
+}
+
+fn deg(x: f64) -> f64 {
+    x * std.f64.PI / 180.0
+}
+
+/// Error in pendulum 1's angle and velocity together, so a turning point can't hide it.
+fn miss(got: State, want: State) -> f64 {
+    std.f64.hypot(got.th1 - want.th1, got.w1 - want.w1)
 }
 
 fn near(a: f64, b: f64, tol: f64) -> bool {
@@ -105,11 +166,29 @@ test "small swing of one pendulum has period 2 pi" {
     assert near(end.th1, 0.01, 1.0e-6)
 }
 
+test "pendulum 2 alone has period 2 pi sqrt lambda" {
+    let p = free(0.0, 1.44)
+    let end = run(p, at_rest(0.0, 0.01), std.f64.TAU * 1.2 / 1000.0, 1000)
+    assert near(end.th2, 0.01, 1.0e-6)
+}
+
 test "energy is conserved at large amplitude without damping or drive" {
     let p = free(0.5, 1.3)
     let start = at_rest(2.5, -1.0)
     let end = run(p, start, 0.01, 10000)
     assert near(energy(p, end), energy(p, start), 1.0e-6)
+}
+
+test "energy is conserved for any release angles, spring and length ratio" (seed: u64, mut random: std.Tape) {
+    let kappa = random.pick(2001).to_f64() / 1000.0
+    let lambda = 0.5 + random.pick(1501).to_f64() / 1000.0
+    let th1 = deg(random.pick(361).to_f64() - 180.0)
+    let th2 = deg(random.pick(361).to_f64() - 180.0)
+    let p = free(kappa, lambda)
+    let start = at_rest(th1, th2)
+    let before = energy(p, start)
+    let after = energy(p, run(p, start, 0.005, 2000))
+    assert near(after, before, 1.0e-6 * (1.0 + before))
 }
 
 test "anti-phase mode of equal pendula has frequency squared 1 + 2 kappa" {
@@ -121,22 +200,74 @@ test "anti-phase mode of equal pendula has frequency squared 1 + 2 kappa" {
     assert near(end.th2, -0.01, 1.0e-6)
 }
 
-/// Host entry point: advance `state` (t, th1, w1, th2, w2) in place by n steps of size h.
-/// `params` is (kappa, lambda, zeta, drive, omega).
-@export("pendula_run")
-pub fn export_run(mut state: [f64], params: [f64], h: f64, n: u32) {
-    let p = Params { kappa: params[0], lambda: params[1], zeta: params[2], drive: params[3], omega: params[4] }
-    let s = run(p, State { t: state[0], th1: state[1], w1: state[2], th2: state[3], w2: state[4] }, h, n.to_u64())
-    state[0] = s.t
-    state[1] = s.th1
-    state[2] = s.w1
-    state[3] = s.th2
-    state[4] = s.w2
+test "damped small swing follows the linear decay" {
+    let zeta = 0.05
+    let p = Params { zeta, ..free(0.0, 1.0) }
+    let t = 10.0
+    let end = run(p, at_rest(0.001, 0.0), t / 1000.0, 1000)
+    let wd = std.f64.sqrt(1.0 - zeta * zeta)
+    let want = 0.001 * std.f64.exp(-zeta * t) * (std.f64.cos(wd * t) + zeta / wd * std.f64.sin(wd * t))
+    assert near(end.th1, want, 1.0e-8)
 }
 
-/// Host entry point: total energy for `state` and `params`, laid out as in `pendula_run`.
-@export("pendula_energy")
-pub fn export_energy(state: [f64], params: [f64]) -> f64 {
-    let p = Params { kappa: params[0], lambda: params[1], zeta: params[2], drive: params[3], omega: params[4] }
-    energy(p, State { t: state[0], th1: state[1], w1: state[2], th2: state[3], w2: state[4] })
+test "small drive gives the linear steady-state amplitude" {
+    let zeta = 0.2
+    let drive = 0.001
+    let omega = 1.5
+    let p = Params { zeta, drive, omega, ..free(0.0, 1.0) }
+    let h = std.f64.TAU / omega / 1000.0
+    let s = run(p, at_rest(0.0, 0.0), h, 30000)
+    let peak = 0.0
+    for i in 0..1000 {
+        s = step(p, s, h)
+        peak = std.f64.max(peak, std.f64.abs(s.th1))
+    }
+    let gap = 1.0 - omega * omega
+    let want = drive / std.f64.sqrt(gap * gap + 4.0 * zeta * zeta * omega * omega)
+    assert near(peak / want, 1.0, 1.0e-4)
+}
+
+test "halving the step cuts the error about sixteen times" {
+    let p = free(0.0, 1.0)
+    let start = at_rest(1.0, 0.0)
+    let exact = run(p, start, 0.0015625, 6400)
+    let coarse = miss(run(p, start, 0.05, 200), exact)
+    let fine = miss(run(p, start, 0.025, 400), exact)
+    assert coarse / fine > 14.0 && coarse / fine < 18.0
+}
+
+test "exported entry points agree with the library functions" {
+    let p = Params { kappa: 0.3, lambda: 1.2, zeta: 0.05, drive: 0.4, omega: 0.9 }
+    let params: Vec<f64> = [0.3, 1.2, 0.05, 0.4, 0.9]
+    let state: Vec<f64> = [0.0, 0.5, 0.0, -0.4, 0.0]
+    let start = State { t: 0.0, th1: 0.5, w1: 0.0, th2: -0.4, w2: 0.0 }
+    assert export_energy(state, params) == energy(p, start)
+    assert export_growth(state, params, 0.01, 100, 5) == growth_rate(p, start, 0.01, 100, 5)
+    export_run(mut state, params, 0.01, 100)
+    let want = run(p, start, 0.01, 100)
+    assert state[0] == want.t && state[1] == want.th1 && state[2] == want.w1 && state[3] == want.th2 && state[4] == want.w2
+}
+
+// The page's presets. Each test holds the preset to what its description claims.
+
+test "chaos preset separates exponentially" {
+    assert growth_rate(free(0.3, 1.0), at_rest(deg(170.0), deg(-120.0)), 0.01, 100, 600) > 0.1
+}
+
+test "regular preset barely separates" {
+    assert growth_rate(free(0.3, 1.0), at_rest(deg(90.0), 0.0), 0.01, 100, 600) < 0.03
+}
+
+test "beats preset barely separates" {
+    assert growth_rate(free(0.05, 1.0), at_rest(deg(35.0), 0.0), 0.01, 100, 600) < 0.03
+}
+
+test "limit cycle preset pulls the twin back in" {
+    let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 0.6, omega: 1.2 }
+    assert growth_rate(p, at_rest(deg(6.0), 0.0), 0.01, 100, 600) < -0.05
+}
+
+test "strange attractor preset separates exponentially" {
+    let p = Params { kappa: 0.1, lambda: 1.0, zeta: 0.25, drive: 1.35, omega: 0.667 }
+    assert growth_rate(p, at_rest(deg(6.0), 0.0), 0.01, 100, 600) > 0.05
 }

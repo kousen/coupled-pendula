@@ -38,7 +38,7 @@ The integrator is fixed-step fourth-order Runge–Kutta.
 ## Working on it
 
 ```sh
-blood test     # small-swing period, energy conservation, anti-phase mode frequency
+blood test     # 14 tests: periods, energy, damping, drive, integrator order, presets
 ./build.sh     # needs wasm-ld (Homebrew: brew install lld)
 python3 -m http.server --directory web
 ```
