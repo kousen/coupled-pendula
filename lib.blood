@@ -1,5 +1,6 @@
 /// Two pendula hanging side by side, joined by a coupling element.
-/// Pendulum 1 can be driven by a sinusoidal torque; both joints have viscous damping.
+/// Pendulum 1 can be driven by a sinusoidal torque; both pendula have linear
+/// velocity damping with equal decay rate zeta (equal drag per mass).
 ///
 /// Units: time in sqrt(l1/g), energy in m*g*l1 (equal masses).
 /// Angles are in radians, measured from hanging straight down, unless a name or
@@ -10,9 +11,11 @@ namespace pendula
 pub struct Params {
     /// Coupling strength: torsional spring stiffness k / (m*g*l1).
     pub kappa: f64
-    /// Length ratio l2/l1 (detuning).
+    /// Length ratio l2/l1 (detuning). Must be positive and finite.
     pub lambda: f64
-    /// Damping ratio: adds -2*zeta*w to each angular acceleration.
+    /// Linear decay rate: adds -2*zeta*w to each angular acceleration.
+    /// Equals the damping ratio for pendulum 1 (and for pendulum 2 when lambda == 1;
+    /// pendulum 2 has effective damping ratio zeta * sqrt(lambda)).
     pub zeta: f64
     /// Drive torque amplitude on pendulum 1.
     pub drive: f64
@@ -30,7 +33,8 @@ pub struct State {
     pub w2: f64
 }
 
-/// A point on the section plot: an angle in [-pi, pi] and an angular velocity.
+/// A point on the section plot: an angle (unwrapped th2 - th1 when undriven,
+/// wrapped th1 in [-pi, pi] when driven) and an angular velocity.
 @derive(Copy)
 pub struct Point {
     pub x: f64
@@ -51,6 +55,10 @@ const TWIN_OFFSET: f64 = 1.0e-8
 const BASE_STEP: f64 = 0.01
 /// Drive periods skipped before the strobe section starts recording.
 const TRANSIENT_PERIODS: u64 = 20
+/// Cap on integer step counts so conversions between f64 and u64 stay exact.
+const MAX_STEPS: f64 = 1.0e15
+/// Upper bound on transient warmup time skipped by growth_rate for damped driven runs.
+const MAX_GROWTH_WARMUP: f64 = 200.0
 
 // ---- Presets ----
 
@@ -76,9 +84,11 @@ pub fn release(th1_deg: f64, th2_deg: f64) -> State {
     State { t: 0.0, th1: th1_deg * std.f64.PI / 180.0, w1: 0.0, th2: th2_deg * std.f64.PI / 180.0, w2: 0.0 }
 }
 
-/// The same state with pendulum 1 moved by a hair, for measuring sensitivity.
+/// The same state perturbed along both angles by total distance TWIN_OFFSET,
+/// with non-zero projection onto each pendulum as well as in-phase and
+/// anti-phase modes.
 pub fn twin_of(s: State) -> State {
-    State { th1: s.th1 + TWIN_OFFSET, ..s }
+    State { th1: s.th1 + 0.8 * TWIN_OFFSET, th2: s.th2 + 0.6 * TWIN_OFFSET, ..s }
 }
 
 // ---- Model ----
@@ -96,8 +106,14 @@ pub fn coupling_energy(p: Params, th1: f64, th2: f64) -> f64 {
     0.5 * p.kappa * (th2 - th1) * (th2 - th1)
 }
 
+/// True when all parameters are finite and lambda is strictly positive.
+fn valid_params(p: Params) -> bool {
+    std.f64.is_finite(p.kappa) && std.f64.is_finite(p.lambda) && p.lambda > 0.0 && std.f64.is_finite(p.zeta) && std.f64.is_finite(p.drive) && std.f64.is_finite(p.omega)
+}
+
 /// Total mechanical energy. Constant when zeta and drive are both zero.
 pub fn energy(p: Params, s: State) -> f64 {
+    if !valid_params(p) { return std.f64.NAN }
     0.5 * s.w1 * s.w1 + 0.5 * p.lambda * p.lambda * s.w2 * s.w2 + (1.0 - std.f64.cos(s.th1)) + p.lambda * (1.0 - std.f64.cos(s.th2)) + coupling_energy(p, s.th1, s.th2)
 }
 
@@ -146,18 +162,29 @@ pub fn run(p: Params, s: State, h: f64, n: u64) -> State {
 
 /// True when there is a periodic drive, which changes the step size and the section.
 pub fn driven(p: Params) -> bool {
-    p.drive > 0.0 && p.omega > 0.0
+    valid_params(p) && p.drive != 0.0 && p.omega != 0.0
 }
 
-/// Steps in one drive period. Only meaningful when `driven`.
+/// Steps in one drive period. Returns 0 when undriven or when the period cannot
+/// fit safely within MAX_STEPS.
 pub fn steps_per_period(p: Params) -> u64 {
-    std.f64.ceil(std.f64.TAU / p.omega / BASE_STEP).to_u64()
+    if !driven(p) { return 0 }
+    let raw = std.f64.ceil(std.f64.TAU / std.f64.abs(p.omega) / BASE_STEP)
+    if !std.f64.is_finite(raw) || raw < 1.0 || raw > MAX_STEPS { return 0 }
+    raw.to_u64()
 }
 
 /// The step size to use: the base step, shortened when driven so that a whole
 /// number of steps fits one drive period and the strobe lands exactly on it.
+/// Returns NaN for invalid parameters or extreme drive frequencies.
 pub fn step_size(p: Params) -> f64 {
-    if driven(p) { std.f64.TAU / p.omega / steps_per_period(p).to_f64() } else { BASE_STEP }
+    if !valid_params(p) { return std.f64.NAN }
+    if driven(p) {
+        let per = steps_per_period(p)
+        if per == 0 { return std.f64.NAN }
+        return std.f64.TAU / std.f64.abs(p.omega) / per.to_f64()
+    }
+    BASE_STEP
 }
 
 // ---- Diagnostics ----
@@ -174,13 +201,22 @@ pub fn wrap(x: f64) -> f64 {
 }
 
 /// The point one step adds to the section plot, if any.
-/// Driven: pendulum 1 once per drive period, after the transient.
-/// Undriven: pendulum 2 at the moment pendulum 1 passes straight down (th1 = 0
+/// Driven: pendulum 1 projected to (wrap(th1), w1) once per drive period, after the transient.
+/// Undriven: (th2 - th1, w2) at the moment pendulum 1 passes straight down (th1 = 0
 /// mod 2 pi) with th1 increasing, interpolated linearly between the two states.
+/// Using unwrapped th2 - th1 preserves torsional-spring winding states while staying
+/// invariant under simultaneous 2 pi shifts of both pendula.
 pub fn section_point(p: Params, before: State, after: State) -> Option<Point> {
+    if !valid_params(p) { return .None }
     if driven(p) {
         let per = steps_per_period(p)
-        let k = std.f64.round(after.t / step_size(p)).to_u64()
+        let h = step_size(p)
+        if per == 0 || !std.f64.is_finite(h) || h <= 0.0 || !std.f64.is_finite(after.t) || after.t < 0.0 {
+            return .None
+        }
+        let kf = std.f64.round(after.t / h)
+        if !std.f64.is_finite(kf) || kf < 0.0 || kf > MAX_STEPS { return .None }
+        let k = kf.to_u64()
         if k % per == 0 && k / per > TRANSIENT_PERIODS {
             return .Some(Point { x: wrap(after.th1), y: after.w1 })
         }
@@ -190,7 +226,10 @@ pub fn section_point(p: Params, before: State, after: State) -> Option<Point> {
     let s1 = std.f64.sin(after.th1)
     if s0 < 0.0 && s1 >= 0.0 && std.f64.cos(after.th1) > 0.0 {
         let f = -s0 / (s1 - s0)
-        return .Some(Point { x: wrap(before.th2 + f * (after.th2 - before.th2)), y: before.w2 + f * (after.w2 - before.w2) })
+        let th1 = before.th1 + f * (after.th1 - before.th1)
+        let th2 = before.th2 + f * (after.th2 - before.th2)
+        let w2 = before.w2 + f * (after.w2 - before.w2)
+        return .Some(Point { x: th2 - th1, y: w2 })
     }
     return .None
 }
@@ -200,6 +239,7 @@ pub fn section_point(p: Params, before: State, after: State) -> Option<Point> {
 /// written; points that do not fit in `out` are dropped.
 pub fn advance(p: Params, mut s: State, mut twin: State, n: u64, mut out: [f64]) -> u64 {
     let h = step_size(p)
+    if !std.f64.is_finite(h) || h <= 0.0 { return 0 }
     let count: u64 = 0
     for i in 0..n {
         let before = s
@@ -218,8 +258,10 @@ pub fn advance(p: Params, mut s: State, mut twin: State, n: u64, mut out: [f64])
 
 /// Estimate of the largest Lyapunov exponent over `span` time units: the average
 /// exponential rate, per unit time, at which a twin separates. The twin is pulled
-/// back after each round. Positive finite-time growth can also occur near
-/// unstable equilibria. Only the initial angle of pendulum 1 is perturbed.
+/// back after each round. For damped driven runs, skips up to 20 drive periods
+/// (capped at 200 time units) as a transient warmup before averaging.
+/// Positive finite-time growth can also occur near unstable equilibria.
+/// Both angles are perturbed along (0.8, 0.6) * TWIN_OFFSET.
 pub fn growth_rate(p: Params, s: State, span: f64) -> f64 {
     growth_with_step(p, s, span, step_size(p))
 }
@@ -227,12 +269,33 @@ pub fn growth_rate(p: Params, s: State, span: f64) -> f64 {
 // Keep rounds near one time unit even for slow drives. Waiting a whole
 // period can let damping erase the perturbation at machine precision.
 fn growth_with_step(p: Params, s: State, span: f64, h: f64) -> f64 {
-    if span <= 0.0 { return std.f64.NAN }
-    let every = std.f64.round(1.0 / h).to_u64()
-    let steps = std.f64.ceil(span / h).to_u64()
-    let remaining = steps
+    if !valid_params(p) || !std.f64.is_finite(span) || span <= 0.0 || !std.f64.is_finite(h) || h <= 0.0 {
+        return std.f64.NAN
+    }
+    let raw_every = std.f64.round(1.0 / h)
+    if !std.f64.is_finite(raw_every) || raw_every > MAX_STEPS { return std.f64.NAN }
+    let every: u64 = if raw_every < 1.0 { 1 } else { raw_every.to_u64() }
+    let raw_steps = std.f64.ceil(span / h)
+    if !std.f64.is_finite(raw_steps) || raw_steps < 1.0 || raw_steps > MAX_STEPS { return std.f64.NAN }
+    let steps = raw_steps.to_u64()
     let a = s
     let b = twin_of(s)
+    if driven(p) && p.zeta > 0.0 {
+        let warmup = std.f64.min(MAX_GROWTH_WARMUP, TRANSIENT_PERIODS.to_f64() * std.f64.TAU / std.f64.abs(p.omega))
+        let raw_warm = std.f64.ceil(warmup / h)
+        if !std.f64.is_finite(raw_warm) || raw_warm < 0.0 || raw_warm > MAX_STEPS { return std.f64.NAN }
+        let warm_rem = raw_warm.to_u64()
+        while warm_rem > 0 {
+            let n = if warm_rem < every { warm_rem } else { every }
+            warm_rem -= n
+            a = run(p, a, h, n)
+            b = run(p, b, h, n)
+            let d = separation(a, b)
+            if d == 0.0 || !std.f64.is_finite(d) { return std.f64.NAN }
+            b = nudge(a, nudge(b, a, -1.0), TWIN_OFFSET / d)
+        }
+    }
+    let remaining = steps
     let sum = 0.0
     while remaining > 0 {
         let n = if remaining < every { remaining } else { every }
@@ -240,7 +303,7 @@ fn growth_with_step(p: Params, s: State, span: f64, h: f64) -> f64 {
         a = run(p, a, h, n)
         b = run(p, b, h, n)
         let d = separation(a, b)
-        if d == 0.0 { return std.f64.NAN }
+        if d == 0.0 || !std.f64.is_finite(d) { return std.f64.NAN }
         sum += std.f64.ln(d / TWIN_OFFSET)
         b = nudge(a, nudge(b, a, -1.0), TWIN_OFFSET / d)
     }
