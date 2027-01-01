@@ -8,3 +8,7 @@
 *.obj
 
 /growth-grid.csv
+
+# Local outputs left by the optional Blood UI branch
+/ui-lab/.cache/
+/ui-lab/site/
