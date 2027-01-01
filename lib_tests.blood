@@ -132,13 +132,22 @@ test "separation is the distance in angles and velocities, ignoring time" {
 
 test "section records pendulum 2 where pendulum 1 swings up through the vertical" {
     let p = free(0.3, 1.0)
-    let before = State { t: 0.0, th1: -0.01, w1: 1.0, th2: 1.0 + std.f64.TAU, w2: 2.0 }
-    let after = State { t: 0.04, th1: 0.03, w1: 1.0, th2: 1.4 + std.f64.TAU, w2: 2.4 }
+    // Simultaneous 2 pi shift leaves th2 - th1 unchanged.
+    let before = State { t: 0.0, th1: -0.01 + std.f64.TAU, w1: 1.0, th2: 1.0 + std.f64.TAU, w2: 2.0 }
+    let after = State { t: 0.04, th1: 0.03 + std.f64.TAU, w1: 1.0, th2: 1.4 + std.f64.TAU, w2: 2.4 }
     let .Some(pt) = section_point(p, before, after) else {
         assert false
         return
     }
     assert near(pt.x, 1.1, 1.0e-3) && near(pt.y, 2.1, 1.0e-3)
+    // A winding difference on pendulum 2 is preserved instead of folded to [-pi, pi].
+    let w_before = State { t: 0.0, th1: -0.01, w1: 1.0, th2: 1.0 + std.f64.TAU, w2: 2.0 }
+    let w_after = State { t: 0.04, th1: 0.03, w1: 1.0, th2: 1.4 + std.f64.TAU, w2: 2.4 }
+    let .Some(wpt) = section_point(p, w_before, w_after) else {
+        assert false
+        return
+    }
+    assert near(wpt.x, 1.1 + std.f64.TAU, 1.0e-3) && near(wpt.y, 2.1, 1.0e-3)
 }
 
 test "section ignores a downward pass and a pass over the top" {
@@ -367,4 +376,76 @@ test "preset growth categories survive halving the integration step" {
             }
         }
     }
+}
+
+test "driven RK4 run halves error about sixteen times" {
+    let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 0.6, omega: 1.2 }
+    let start = at_rest(0.8, -0.3)
+    let exact = run(p, start, 0.0015625, 6400)
+    let coarse = miss(run(p, start, 0.05, 200), exact)
+    let fine = miss(run(p, start, 0.025, 400), exact)
+    assert coarse / fine > 14.0 && coarse / fine < 18.0
+}
+
+test "pendulum 2 linear decay uses equal decay rate zeta for unequal lengths" {
+    let zeta = 0.5
+    let t = 5.0
+    let th0 = 0.001
+    let lams: Vec<f64> = [0.5, 2.0]
+    for i in 0..lams.len() {
+        let lam = lams[i]
+        let p = Params { zeta, ..free(0.0, lam) }
+        let end = run(p, at_rest(0.0, th0), t / 500.0, 500)
+        let w0 = 1.0 / std.f64.sqrt(lam)
+        let z_eff = zeta * std.f64.sqrt(lam)
+        let wd = w0 * std.f64.sqrt(1.0 - z_eff * z_eff)
+        let want = th0 * std.f64.exp(-zeta * t) * (std.f64.cos(wd * t) + zeta / wd * std.f64.sin(wd * t))
+        assert near(end.th2, want, 1.0e-8)
+    }
+}
+
+test "uncoupled pendulum 2 instability is detected by growth_rate" {
+    let p = Params { zeta: 0.2, ..free(0.0, 0.5) }
+    let want = -0.2 + std.f64.sqrt(0.04 + 2.0)
+    assert near(growth_rate(p, release(0.0, 180.0), 400.0), want, 0.02)
+}
+
+test "damped driven limit cycle with chaotic transient reports negative growth" {
+    let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 1.5, omega: 0.667 }
+    assert growth_rate(p, release(6.0, 0.0), 400.0) < -0.01
+}
+
+test "negative drive and omega still use drive-synced step size" {
+    let neg_drive = Params { drive: -0.6, omega: 1.2, ..free(0.2, 1.0) }
+    let neg_omega = Params { drive: 0.6, omega: -1.2, ..free(0.2, 1.0) }
+    let pos = Params { drive: 0.6, omega: 1.2, ..free(0.2, 1.0) }
+    assert driven(neg_drive) && driven(neg_omega)
+    assert step_size(neg_drive) == step_size(pos)
+    assert step_size(neg_omega) == step_size(pos)
+}
+
+test "invalid parameters and extreme spans return NaN or zero safely" {
+    let s = release(30.0, 0.0)
+    let bad_lam = free(0.2, 0.0)
+    let neg_lam = free(0.2, -1.0)
+    let tiny_omega = Params { drive: 0.6, omega: 1.0e-20, ..free(0.2, 1.0) }
+    let inf_omega = Params { drive: 0.6, omega: std.f64.INFINITY, ..free(0.2, 1.0) }
+    let nan_omega = Params { drive: 0.6, omega: std.f64.NAN, ..free(0.2, 1.0) }
+    let out: Vec<f64> = Vec.filled(4, 0.0)
+    let twin = twin_of(s)
+    assert std.f64.is_nan(step_size(bad_lam)) && std.f64.is_nan(energy(bad_lam, s))
+    assert std.f64.is_nan(step_size(neg_lam)) && std.f64.is_nan(energy(neg_lam, s))
+    assert std.f64.is_nan(step_size(tiny_omega)) && steps_per_period(tiny_omega) == 0
+    assert std.f64.is_nan(step_size(inf_omega)) && !driven(inf_omega)
+    assert std.f64.is_nan(step_size(nan_omega)) && !driven(nan_omega)
+    assert advance(bad_lam, mut s, mut twin, 4, mut out) == 0
+    assert advance(tiny_omega, mut s, mut twin, 4, mut out) == 0
+    assert advance(inf_omega, mut s, mut twin, 4, mut out) == 0
+    let ok = free(0.3, 1.0)
+    assert std.f64.is_nan(growth_rate(ok, s, 0.0))
+    assert std.f64.is_nan(growth_rate(ok, s, -5.0))
+    assert std.f64.is_nan(growth_rate(ok, s, std.f64.NAN))
+    assert std.f64.is_nan(growth_rate(ok, s, std.f64.INFINITY))
+    assert std.f64.is_nan(growth_rate(tiny_omega, s, 10.0))
+    assert std.f64.is_nan(growth_rate(inf_omega, s, 10.0))
 }

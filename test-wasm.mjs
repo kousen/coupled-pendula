@@ -49,3 +49,84 @@ engine.start(0, 0);
 const decay = engine.growth(400);
 console.log('slow drive growth', decay);
 assert.ok(Math.abs(decay + 0.5) < 0.01);
+
+// Chunking: bulk advance(20000) must match chunked advance(4) with zero dropped points.
+const reg = engine.preset(1);
+engine.setParams(reg);
+engine.start(reg.th1, reg.th2);
+const bulk = engine.advance(20000);
+const bulkMain = engine.main();
+engine.start(reg.th1, reg.th2);
+let chunkedCount = 0;
+for (let i = 0; i < 5000; i++) chunkedCount += engine.advance(4).length;
+assert.equal(bulk.length, chunkedCount);
+assert.ok(bulk.length / 2 > 10);
+assert.deepEqual(bulkMain, engine.main());
+
+// Returned arrays must not alias internal scratch memory across calls.
+const savedMain = engine.main();
+const savedTwin = engine.twin();
+const savedPts = engine.advance(2000);
+const mainSnap = [...savedMain], twinSnap = [...savedTwin], ptsSnap = [...savedPts];
+engine.start(0, 0);
+engine.advance(2000);
+assert.deepEqual([...savedMain], mainSnap);
+assert.deepEqual([...savedTwin], twinSnap);
+assert.deepEqual([...savedPts], ptsSnap);
+
+// Uncoupled pendulum-2 instability must be detected (both pendula are perturbed).
+engine.setParams({ kappa: 0, lambda: 0.5, zeta: 0.2, drive: 0, omega: 1 });
+engine.start(0, 180);
+const p2Rate = engine.growth(400);
+console.log('uncoupled p2 inverted growth', p2Rate);
+assert.ok(Math.abs(p2Rate - (-0.2 + Math.sqrt(0.04 + 2))) < 0.02);
+
+// Transient-dominated damped driven limit cycle must report negative growth after warmup.
+engine.setParams({ kappa: 0.2, lambda: 1, zeta: 0.1, drive: 1.5, omega: 0.667 });
+engine.start(6, 0);
+const transientRate = engine.growth(400);
+console.log('transient limit cycle growth', transientRate);
+assert.ok(transientRate < -0.01);
+
+// Negative drive/omega stay synced to drive period.
+engine.setParams({ kappa: 0.2, lambda: 1, zeta: 0.1, drive: 0.6, omega: 1.2 });
+const posStep = engine.stepSize();
+engine.setParams({ kappa: 0.2, lambda: 1, zeta: 0.1, drive: -0.6, omega: -1.2 });
+assert.equal(engine.stepSize(), posStep);
+
+// Boundary inputs must return NaN / 0 without hanging or trapping.
+for (const bad of [
+  { kappa: 0.2, lambda: 0, zeta: 0, drive: 0, omega: 1 },
+  { kappa: 0.2, lambda: -1, zeta: 0, drive: 0, omega: 1 },
+  { kappa: 0.2, lambda: 1, zeta: 0.1, drive: 0.6, omega: 1e-20 },
+  { kappa: 0.2, lambda: 1, zeta: 0.1, drive: 0.6, omega: Infinity },
+]) {
+  engine.setParams(bad);
+  engine.start(30, 0);
+  assert.ok(Number.isNaN(engine.stepSize()));
+  assert.equal(engine.advance(4).length, 0);
+  assert.ok(Number.isNaN(engine.growth(10)));
+}
+engine.setParams(reg);
+engine.start(reg.th1, reg.th2);
+for (const badSpan of [0, -1, NaN, Infinity]) {
+  assert.ok(Number.isNaN(engine.growth(badSpan)));
+}
+
+// Trap contract checks on isolated instances (traps poison the instance).
+async function freshExports() {
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const e = instance.exports;
+  e.__wasm_call_ctors?.();
+  return e;
+}
+{
+  const e = await freshExports();
+  const s = e.blood_alloc(40, 16) >>> 0;
+  assert.throws(() => e.pendula_start(s, 5, s, 5, 30, 0), WebAssembly.RuntimeError);
+}
+{
+  const e = await freshExports();
+  const out = e.blood_alloc(32, 16) >>> 0;
+  assert.throws(() => e.pendula_preset(0, out, 4), WebAssembly.RuntimeError);
+}
