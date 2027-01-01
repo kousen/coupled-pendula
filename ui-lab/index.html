@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coupled pendula · Blood UI lab</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #10151e; color: #f1f4fa; font: 15px/1.5 system-ui }
+main { width: min(960px,96%); margin: 26px auto }
+h1 { font-size: 28px; letter-spacing: -.8px; margin: 0 }
+header, footer, .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px }
+header, footer { justify-content: space-between }
+small, footer, p { color: #a7b6ca }
+small { letter-spacing: 2px; font-weight: 600 }
+a, .first { color: #79dfd3 }
+.second { color: #ff926b }
+.legend { font-size: 13px }
+#surface {
+  background: #19212e; position: relative; overflow: hidden; border-radius: 14px;
+  touch-action: pan-y; user-select: none; margin: 18px 0; height: 535px
+}
+@media (max-width: 738px) { #surface { height: 1060px } }
+footer { font-size: 12px }
+#error { color: #ffbca8 }
+details { margin-top: 20px; font-size: 14px; max-width: 74ch }
+summary { cursor: pointer }
+</style>
+<main>
+  <header><h1>Coupled pendula</h1><small>BLOOD UI LAB</small></header>
+  <p class="legend">
+    <span class="first">● Pendulum 1</span><span class="second">● Pendulum 2</span>
+    <span>● Twin released 10⁻⁸ rad away</span>
+  </p>
+  <div id="surface" data-height="auto" role="group" aria-label="Coupled pendula simulation">
+    <canvas id="back" aria-hidden="true"></canvas>
+    <canvas id="labels" aria-hidden="true"></canvas>
+    <div id="access"></div>
+  </div>
+  <p role="alert" id="error" hidden></p>
+  <footer>
+    <span id="status">Loading…</span><span id="stats"></span>
+    <a href="view.txt">Blood source</a>
+    <a href="https://kousen.github.io/coupled-pendula/">Compare with original</a>
+  </footer>
+  <details>
+    <summary>Reading the experiment</summary>
+    <p>Choose Beats to watch the pendula exchange energy. Switch to Chaos and watch the grey twin separate. The dashed line represents a torsional spring, whose torque depends on the difference between angles.</p>
+    <p>Changing a parameter restarts the simulation. Speed sets model time units per second. Use Play if your browser prefers reduced motion.</p>
+    <p>The left plot follows the free twin. Growth compares two 400-unit windows spaced 6,000 units apart using a separate, repeatedly rescaled twin. Exponential growth can also occur near an unstable equilibrium.</p>
+    <p>The right plot records upward passages through the bottom or, with a drive, one sample per drive period after the first 20 periods. Increase Speed to collect more points. The section stops at 30,000 points.</p>
+  </details>
+</main>
+<script type="module" src="host.js"></script>
+</html>
