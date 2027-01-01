@@ -218,22 +218,33 @@ pub fn advance(p: Params, mut s: State, mut twin: State, n: u64, mut out: [f64])
 
 /// Estimate of the largest Lyapunov exponent over `span` time units: the average
 /// exponential rate, per unit time, at which a twin separates. The twin is pulled
-/// back to its starting distance after every round. Positive means chaos.
+/// back after each round. Positive finite-time growth can also occur near
+/// unstable equilibria. Only the initial angle of pendulum 1 is perturbed.
 pub fn growth_rate(p: Params, s: State, span: f64) -> f64 {
-    let h = step_size(p)
-    let every: u64 = if driven(p) { steps_per_period(p) } else { 100 }
-    let rounds = std.f64.ceil(span / (h * every.to_f64())).to_u64()
+    growth_with_step(p, s, span, step_size(p))
+}
+
+// Keep rounds near one time unit even for slow drives. Waiting a whole
+// period can let damping erase the perturbation at machine precision.
+fn growth_with_step(p: Params, s: State, span: f64, h: f64) -> f64 {
+    if span <= 0.0 { return std.f64.NAN }
+    let every = std.f64.round(1.0 / h).to_u64()
+    let steps = std.f64.ceil(span / h).to_u64()
+    let remaining = steps
     let a = s
     let b = twin_of(s)
     let sum = 0.0
-    for i in 0..rounds {
-        a = run(p, a, h, every)
-        b = run(p, b, h, every)
-        let d = std.f64.max(separation(a, b), 1.0e-300)
+    while remaining > 0 {
+        let n = if remaining < every { remaining } else { every }
+        remaining -= n
+        a = run(p, a, h, n)
+        b = run(p, b, h, n)
+        let d = separation(a, b)
+        if d == 0.0 { return std.f64.NAN }
         sum += std.f64.ln(d / TWIN_OFFSET)
         b = nudge(a, nudge(b, a, -1.0), TWIN_OFFSET / d)
     }
-    sum / (rounds.to_f64() * every.to_f64() * h)
+    sum / (steps.to_f64() * h)
 }
 
 // ---- Host entry points ----

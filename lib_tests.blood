@@ -273,3 +273,98 @@ test "preset entry point writes the preset in page order" {
     assert out[0] == 0.1 && out[1] == 1.0 && out[2] == 0.25 && out[3] == 1.35 && out[4] == 0.667 && out[5] == 6.0 && out[6] == 0.0
     assert export_preset(5, mut out) == 0
 }
+
+// ---- Physical properties and diagnostic regressions ----
+
+fn sample_state(mut random: std.Tape) -> State {
+    let s = release(random.pick(361).to_f64() - 180.0, random.pick(361).to_f64() - 180.0)
+    State { w1: random.pick(201).to_f64() / 100.0 - 1.0, w2: random.pick(201).to_f64() / 100.0 - 1.0, ..s }
+}
+
+fn reverse_velocity(s: State) -> State {
+    State { w1: -s.w1, w2: -s.w2, ..s }
+}
+
+fn swapped(s: State) -> State {
+    State { th1: s.th2, th2: s.th1, w1: s.w2, w2: s.w1, ..s }
+}
+
+test "short undriven conservative runs reverse within RK4 error" (seed: u64, mut random: std.Tape) {
+    let p = free(random.pick(201).to_f64() / 100.0, 0.5 + random.pick(151).to_f64() / 100.0)
+    let s = sample_state(mut random)
+    let turn = reverse_velocity(run(p, s, 0.005, 200))
+    assert separation(s, reverse_velocity(run(p, turn, 0.005, 200))) < 1.0e-8
+}
+
+test "equal undriven pendula can exchange labels" (seed: u64, mut random: std.Tape) {
+    let p = Params { zeta: random.pick(51).to_f64() / 100.0, ..free(random.pick(201).to_f64() / 100.0, 1.0) }
+    let s = sample_state(mut random)
+    assert separation(swapped(run(p, s, 0.01, 500)), run(p, swapped(s), 0.01, 500)) < 1.0e-10
+}
+
+test "damping alone never increases energy" (seed: u64, mut random: std.Tape) {
+    let p = Params { zeta: 0.01 + random.pick(50).to_f64() / 100.0, ..free(random.pick(201).to_f64() / 100.0, 0.5 + random.pick(151).to_f64() / 100.0) }
+    let s = sample_state(mut random)
+    for i in 0..500 {
+        let before = energy(p, s)
+        s = step(p, s, 0.01)
+        assert energy(p, s) <= before + 1.0e-10 * (1.0 + before)
+    }
+}
+
+test "synchronized equal pendula feel no spring torque" (seed: u64, mut random: std.Tape) {
+    let a = sample_state(mut random)
+    let s = State { th2: a.th1, w2: a.w1, ..a }
+    let end = run(free(random.pick(201).to_f64() / 100.0, 1.0), s, 0.01, 500)
+    assert same(end, run(free(0.0, 1.0), s, 0.01, 500))
+}
+
+test "uncoupled motion is independent of the other release" (seed: u64, mut random: std.Tape) {
+    let p = free(0.0, 0.5 + random.pick(151).to_f64() / 100.0)
+    let s = sample_state(mut random)
+    let end = run(p, s, 0.01, 500)
+    assert miss(end, run(p, State { th2: 0.0, w2: 0.0, ..s }, 0.01, 500)) == 0.0
+    assert miss(swapped(end), swapped(run(p, State { th1: 0.0, w1: 0.0, ..s }, 0.01, 500))) == 0.0
+}
+
+test "section buffers contain only complete pairs and preserve unused slots" (seed: u64, mut random: std.Tape) {
+    let p = free(random.pick(201).to_f64() / 100.0, 0.5 + random.pick(151).to_f64() / 100.0)
+    let start = sample_state(mut random)
+    let n = random.pick(1001)
+    for size in 0..4 {
+        let s = start
+        let twin = twin_of(s)
+        let out: Vec<f64> = Vec.filled(size, 12345.0)
+        let count = advance(p, mut s, mut twin, n, mut out)
+        assert count <= size / 2
+        for i in 0..size {
+            assert (out[i] == 12345.0) == (i >= 2 * count)
+        }
+    }
+}
+
+test "slow drive and strong damping retain the small swing decay rate" {
+    let p = Params { drive: 0.1, omega: 0.1, zeta: 0.5, ..free(0.0, 1.0) }
+    assert near(growth_rate(p, release(0.0, 0.0), 400.0), -0.5, 0.01)
+}
+
+test "preset growth categories survive halving the integration step" {
+    for i in 0..5 {
+        let .Some(pr) = preset(i) else {
+            assert false
+            return
+        }
+        let p = pr.params
+        let s = release(pr.th1, pr.th2)
+        for scale in 1..3 {
+            let rate = growth_with_step(p, s, 400.0, step_size(p) / scale.to_f64())
+            if i < 2 {
+                assert rate >= -0.01 && rate <= 0.03
+            } else if i == 3 {
+                assert rate < -0.01
+            } else {
+                assert rate > 0.03
+            }
+        }
+    }
+}
