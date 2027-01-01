@@ -48,6 +48,7 @@ button { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 button:hover { border-color: var(--muted); }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--p1); outline-offset: 2px; }
 button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.lede { color: var(--muted); }
 #note { color: var(--muted); font-size: 14px; }
 .top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(350px, 1fr); gap: 12px; }
 .plots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -108,6 +109,7 @@ details p + p { margin-top: 8px; }
         <span><i class="sw" style="background:var(--muted)"></i>Twin released 10⁻⁸ rad away</span>
       </div>
     </div>
+    <p class="lede">Two pendula joined by a torsional spring. With no friction the motion can be regular or chaotic; with damping and a drive it can settle onto a limit cycle or a strange attractor.</p>
     <div class="toolbar">
       <div class="presets" role="group" aria-label="Presets" id="presets"></div>
       <div class="buttons"><button type="button" id="pause">Pause</button><button type="button" id="restart">Restart</button></div>
