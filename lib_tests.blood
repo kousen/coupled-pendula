@@ -130,6 +130,16 @@ test "separation is the distance in angles and velocities, ignoring time" {
     assert near(separation(at_rest(0.0, 0.0), b), 11.0, 1.0e-12)
 }
 
+test "separation ignores whole turns made by both pendula together" {
+    let a = State { t: 0.0, th1: 0.3, w1: 0.1, th2: -0.2, w2: 0.4 }
+    let b = State { t: 0.0, th1: 0.5, w1: 0.2, th2: 0.1, w2: 0.1 }
+    let both = State { th1: b.th1 + 3.0 * std.f64.TAU, th2: b.th2 + 3.0 * std.f64.TAU, ..b }
+    let one = State { th2: b.th2 + std.f64.TAU, ..b }
+    assert near(separation(a, both), separation(a, b), 1.0e-12)
+    assert near(separation(both, a), separation(a, b), 1.0e-12)
+    assert separation(a, one) > separation(a, b) + 1.0
+}
+
 test "section records pendulum 2 where pendulum 1 swings up through the vertical" {
     let p = free(0.3, 1.0)
     // Simultaneous 2 pi shift leaves th2 - th1 unchanged.

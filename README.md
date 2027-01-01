@@ -36,7 +36,10 @@ section plot.
 separation. This can occur near an unstable equilibrium too. Try κ = ζ = A = 0
 with release angles 180° and 0°. The first pendulum starts balanced upside down.
 A small perturbation grows rapidly even though the pendula are independent.
-Once the twin is far away, the slope no longer measures local growth.
+Once the twin is far away, the slope no longer measures local growth. The distance
+ignores whole turns that both pendula have made together, because shifting both angles
+by 360° gives the same physical state. So the curve levels off near the size of the
+motion and does not keep climbing as the twins wind different numbers of turns.
 
 **Section** (right plot). A way to see a long run as a set of dots.
 
@@ -143,7 +146,7 @@ two arguments, a pointer and a length.
 | `pendula_start` | `state`, `twin`, θ₁, θ₂ in degrees | sets `state` to rest at those angles and `twin` 10⁻⁸ rad away (`0.8×10⁻⁸` on θ₁, `0.6×10⁻⁸` on θ₂) |
 | `pendula_step_size` | `params` | the step size for those parameters |
 | `pendula_advance` | `state`, `twin`, `params`, n, section `out` | advances both by n steps in place; returns the number of section points written. More than 1,000,000 steps in one call is refused: nothing moves and the result is 0 |
-| `pendula_separation` | `state`, `twin` | distance between them |
+| `pendula_separation` | `state`, `twin` | distance between them, ignoring whole turns made by both pendula together |
 | `pendula_energy` | `state`, `params` | total energy |
 | `pendula_growth` | `state`, `params`, span | growth rate over `span` time units; does not change `state` |
 | `pendula_growth_after` | `state`, `params`, skip, span | the same, after integrating `skip` more time units first |

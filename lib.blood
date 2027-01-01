@@ -194,10 +194,16 @@ pub fn step_size(p: Params) -> f64 {
 
 // ---- Diagnostics ----
 
-/// Distance between two states in (th1, w1, th2, w2).
+/// Distance between two states in (th1, w1, th2, w2), ignoring whole turns made by
+/// both pendula together: adding 2 pi to both angles gives the same physical state,
+/// since the spring only feels th2 - th1. The nearest such copy of `b` is used, so
+/// the distance stays continuous. A turn by one pendulum alone still counts.
 pub fn separation(a: State, b: State) -> f64 {
     let gap = nudge(b, a, -1.0)
-    std.f64.sqrt(gap.th1 * gap.th1 + gap.w1 * gap.w1 + gap.th2 * gap.th2 + gap.w2 * gap.w2)
+    let turns = std.f64.TAU * std.f64.round((gap.th1 + gap.th2) / (2.0 * std.f64.TAU))
+    let d1 = gap.th1 - turns
+    let d2 = gap.th2 - turns
+    std.f64.sqrt(d1 * d1 + gap.w1 * gap.w1 + d2 * d2 + gap.w2 * gap.w2)
 }
 
 /// An angle brought into [-pi, pi]. An odd multiple of pi can land on either end.

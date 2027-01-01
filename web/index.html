@@ -295,7 +295,7 @@ function drawStage(col) {
 
 // Shared plot frame: returns mapping functions and plot margins for clipping.
 function axes(ctx, W, H, col, xr, yr, xt, yt, xl, yl) {
-  const L = 46, R = 20, T = 8, B = 34;
+  const L = 58, R = 20, T = 8, B = 34;
   const X = v => L + (v - xr[0]) / (xr[1] - xr[0]) * (W - L - R);
   const Y = v => H - B - (v - yr[0]) / (yr[1] - yr[0]) * (H - T - B);
   ctx.font = '11px "IBM Plex Mono", monospace'; ctx.lineWidth = 1;
