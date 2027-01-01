@@ -449,3 +449,45 @@ test "invalid parameters and extreme spans return NaN or zero safely" {
     assert std.f64.is_nan(growth_rate(tiny_omega, s, 10.0))
     assert std.f64.is_nan(growth_rate(inf_omega, s, 10.0))
 }
+
+test "a later window exposes a chaotic transient that outlasts the warmup" {
+    // Settles to one repeating strobe point only after about 725 time units.
+    let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 1.2, omega: 0.667 }
+    let s = release(6.0, 0.0)
+    assert growth_rate(p, s, 400.0) > 0.03
+    assert growth_after(p, s, 1600.0, 400.0) < 0.01
+}
+
+test "later windows agree with the first for the presets" {
+    for i in 0..5 {
+        let .Some(pr) = preset(i) else {
+            assert false
+            return
+        }
+        let s = release(pr.th1, pr.th2)
+        let first = growth_rate(pr.params, s, 400.0)
+        // 6000 is the distance the page uses for its second window.
+        let later = growth_after(pr.params, s, 6000.0, 400.0)
+        assert (first > 0.03) == (later > 0.03) && (first < -0.01) == (later < -0.01)
+    }
+}
+
+test "growth_after with no skip is growth_rate" {
+    let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 0.6, omega: 1.2 }
+    let s = release(6.0, 0.0)
+    assert growth_after(p, s, 0.0, 400.0) == growth_rate(p, s, 400.0)
+    assert export_growth_after([s.t, s.th1, s.w1, s.th2, s.w2], [p.kappa, p.lambda, p.zeta, p.drive, p.omega], 50.0, 100.0) == growth_after(p, s, 50.0, 100.0)
+}
+
+test "oversized requests are refused instead of running for hours" {
+    let p = free(0.3, 1.0)
+    let s = release(30.0, 0.0)
+    assert std.f64.is_nan(growth_rate(p, s, 1.0e9))
+    assert std.f64.is_nan(growth_after(p, s, 1.0e9, 400.0))
+    assert std.f64.is_nan(growth_after(p, s, -1.0, 400.0))
+    assert std.f64.is_nan(growth_after(p, s, std.f64.NAN, 400.0))
+    let twin = twin_of(s)
+    let out: Vec<f64> = Vec.filled(4, 0.0)
+    assert advance(p, mut s, mut twin, 4000000000, mut out) == 0
+    assert s.t == 0.0 && twin.t == 0.0
+}

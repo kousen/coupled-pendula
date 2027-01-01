@@ -56,8 +56,8 @@ the change in energy since the release; it appears only with no damping and no d
 where the energy should be constant, so it shows the integrator's error. `growth rate`
 estimates the finite-time growth of a small perturbation over 400 time units. For damped
 driven runs it first integrates and renormalizes through a warmup transient of up to 20
-drive periods (capped at 200 time units) so chaotic transients do not mask a periodic
-attractor. A separate twin starts displaced by `0.8×10⁻⁸` in θ₁ and `0.6×10⁻⁸` in θ₂
+drive periods (capped at 200 time units), which removes short chaotic transients. The
+estimate always starts from the release, however far the animation has run. A separate twin starts displaced by `0.8×10⁻⁸` in θ₁ and `0.6×10⁻⁸` in θ₂
 (total distance 10⁻⁸ rad). About once per time unit the estimator records the natural log
 of the distance ratio and restores the original distance along the current separation
 direction. It divides the sum by elapsed time. Longer intervals can let damping erase
@@ -68,6 +68,19 @@ The page labels rates above 0.03 “exponential divergence”, below −0.01
 “converging”, and the rest “weak or negligible divergence”. These thresholds
 describe a finite run. The initial perturbation still samples a single direction in
 phase space, so a finite run can miss the fastest-growing direction early on.
+
+A chaotic transient can outlast the warmup. With κ = 0.2, ζ = 0.1, A = 1.2, Ω = 0.667 and
+release 6°, 0°, the first window gives +0.068, yet the strobe section settles to one
+repeating point after about 725 time units. The page therefore repeats the estimate over
+a second 400-unit window that starts 6,000 units later. When the two windows fall in
+different bands and differ by more than 0.03, the readout shows both, as in
+“+0.068 at first, −0.005 later: still settling”.
+
+Transient lifetimes have a long tail, so this check is not complete. In a grid of 120
+damped driven settings within the slider ranges, the first window disagreed with the
+rate measured after 40,000 time units in 15. The second window flags 11 of those and
+none of the other 105. The remaining 4 have transients longer than 6,400 time units and
+still read as “exponential divergence”.
 
 ### Why does Regular have a positive growth rate?
 
@@ -129,13 +142,16 @@ two arguments, a pointer and a length.
 | `pendula_preset` | index, preset `out` | 1 and fills `out`, or 0 if there is no such preset |
 | `pendula_start` | `state`, `twin`, θ₁, θ₂ in degrees | sets `state` to rest at those angles and `twin` 10⁻⁸ rad away (`0.8×10⁻⁸` on θ₁, `0.6×10⁻⁸` on θ₂) |
 | `pendula_step_size` | `params` | the step size for those parameters |
-| `pendula_advance` | `state`, `twin`, `params`, n, section `out` | advances both by n steps in place; returns the number of section points written |
+| `pendula_advance` | `state`, `twin`, `params`, n, section `out` | advances both by n steps in place; returns the number of section points written. More than 1,000,000 steps in one call is refused: nothing moves and the result is 0 |
 | `pendula_separation` | `state`, `twin` | distance between them |
 | `pendula_energy` | `state`, `params` | total energy |
 | `pendula_growth` | `state`, `params`, span | growth rate over `span` time units; does not change `state` |
+| `pendula_growth_after` | `state`, `params`, skip, span | the same, after integrating `skip` more time units first |
 
 A slice that is too short makes the module trap, and so does passing the same buffer
-as both `state` and `twin`.
+as both `state` and `twin`. Both growth exports return NaN for parameters or spans that
+are not finite, and when skip + span exceeds 100,000 time units, so a single call cannot
+block the page for long.
 
 ## Layout
 
@@ -194,7 +210,8 @@ The separate [compatibility workflow](.github/workflows/compatibility.yml) runs 
   range (down to 10⁻¹⁶ on the separation plot).
 - The growth rate is a finite-time estimate; for damped driven runs it skips a warmup
   of up to 20 drive periods (capped at 200 time units), while undriven runs start from
-  release. The readout uses fixed thresholds.
+  release. The readout uses fixed thresholds. A second window 6,000 units later flags
+  a transient that outlasts the warmup, but not one longer than about 6,400 time units.
 - The driven strobe section is a 2D projection of a 4D map onto (θ₁ mod 360°, θ₁′), so
   distinct winding states of θ₁ and θ₂ are projected together.
 - The step size is fixed. With no damping or drive, the `drift` readout shows how well

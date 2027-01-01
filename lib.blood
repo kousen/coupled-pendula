@@ -59,6 +59,11 @@ const TRANSIENT_PERIODS: u64 = 20
 const MAX_STEPS: f64 = 1.0e15
 /// Upper bound on transient warmup time skipped by growth_rate for damped driven runs.
 const MAX_GROWTH_WARMUP: f64 = 200.0
+/// Longest model time (skip plus span) one growth estimate will integrate, so a
+/// large finite request returns NaN instead of blocking the host for hours.
+const MAX_GROWTH_TIME: f64 = 1.0e5
+/// Most steps one `advance` call will take, for the same reason.
+const MAX_ADVANCE_STEPS: u64 = 1000000
 
 // ---- Presets ----
 
@@ -236,10 +241,11 @@ pub fn section_point(p: Params, before: State, after: State) -> Option<Point> {
 
 /// Advance a trajectory and its twin by n steps of `step_size`, writing each
 /// section point into `out` as an (x, y) pair. Returns the number of points
-/// written; points that do not fit in `out` are dropped.
+/// written; points that do not fit in `out` are dropped. A request for more than
+/// MAX_ADVANCE_STEPS steps is refused: nothing moves and the result is 0.
 pub fn advance(p: Params, mut s: State, mut twin: State, n: u64, mut out: [f64]) -> u64 {
     let h = step_size(p)
-    if !std.f64.is_finite(h) || h <= 0.0 { return 0 }
+    if !std.f64.is_finite(h) || h <= 0.0 || n > MAX_ADVANCE_STEPS { return 0 }
     let count: u64 = 0
     for i in 0..n {
         let before = s
@@ -263,15 +269,29 @@ pub fn advance(p: Params, mut s: State, mut twin: State, n: u64, mut out: [f64])
 /// Positive finite-time growth can also occur near unstable equilibria.
 /// Both angles are perturbed along (0.8, 0.6) * TWIN_OFFSET.
 pub fn growth_rate(p: Params, s: State, span: f64) -> f64 {
-    growth_with_step(p, s, span, step_size(p))
+    growth_after(p, s, 0.0, span)
+}
+
+/// The same estimate over a later window: `skip` more time units are integrated
+/// (and the twin pulled back) before the `span` that is averaged. A transient can
+/// outlast the warmup, so comparing this with `growth_rate` shows whether the first
+/// window already describes the long-run motion. NaN when skip is negative or
+/// skip + span exceeds MAX_GROWTH_TIME.
+pub fn growth_after(p: Params, s: State, skip: f64, span: f64) -> f64 {
+    growth_window(p, s, skip, span, step_size(p))
 }
 
 // Keep rounds near one time unit even for slow drives. Waiting a whole
 // period can let damping erase the perturbation at machine precision.
 fn growth_with_step(p: Params, s: State, span: f64, h: f64) -> f64 {
+    growth_window(p, s, 0.0, span, h)
+}
+
+fn growth_window(p: Params, s: State, skip: f64, span: f64, h: f64) -> f64 {
     if !valid_params(p) || !std.f64.is_finite(span) || span <= 0.0 || !std.f64.is_finite(h) || h <= 0.0 {
         return std.f64.NAN
     }
+    if !std.f64.is_finite(skip) || skip < 0.0 || skip + span > MAX_GROWTH_TIME { return std.f64.NAN }
     let raw_every = std.f64.round(1.0 / h)
     if !std.f64.is_finite(raw_every) || raw_every > MAX_STEPS { return std.f64.NAN }
     let every: u64 = if raw_every < 1.0 { 1 } else { raw_every.to_u64() }
@@ -280,8 +300,9 @@ fn growth_with_step(p: Params, s: State, span: f64, h: f64) -> f64 {
     let steps = raw_steps.to_u64()
     let a = s
     let b = twin_of(s)
-    if driven(p) && p.zeta > 0.0 {
-        let warmup = std.f64.min(MAX_GROWTH_WARMUP, TRANSIENT_PERIODS.to_f64() * std.f64.TAU / std.f64.abs(p.omega))
+    let settle = if driven(p) && p.zeta > 0.0 { std.f64.min(MAX_GROWTH_WARMUP, TRANSIENT_PERIODS.to_f64() * std.f64.TAU / std.f64.abs(p.omega)) } else { 0.0 }
+    let warmup = settle + skip
+    if warmup > 0.0 {
         let raw_warm = std.f64.ceil(warmup / h)
         if !std.f64.is_finite(raw_warm) || raw_warm < 0.0 || raw_warm > MAX_STEPS { return std.f64.NAN }
         let warm_rem = raw_warm.to_u64()
@@ -390,4 +411,10 @@ pub fn export_energy(state: [f64], params: [f64]) -> f64 {
 @export("pendula_growth")
 pub fn export_growth(state: [f64], params: [f64], span: f64) -> f64 {
     growth_rate(params_of(params), state_of(state), span)
+}
+
+/// See `growth_after`.
+@export("pendula_growth_after")
+pub fn export_growth_after(state: [f64], params: [f64], skip: f64, span: f64) -> f64 {
+    growth_after(params_of(params), state_of(state), skip, span)
 }

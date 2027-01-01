@@ -14,6 +14,9 @@ export async function loadEngine(bytes) {
   const OUT_POINTS = 64;
   const outLen = 2 * OUT_POINTS;
   const state = alloc(5), twin = alloc(5), params = alloc(5), out = alloc(outLen), pre = alloc(7);
+  // The release state, kept apart from `state` so the growth rate does not depend
+  // on how far the run has advanced when it is asked for.
+  const rel = alloc(5);
   // Views are made afresh on every use: growing the memory would detach an old one.
   const view = (p, n) => new Float64Array(e.memory.buffer, p, n);
   const advanceChunk = n => {
@@ -25,7 +28,10 @@ export async function loadEngine(bytes) {
     main: () => view(state, 5).slice(),
     twin: () => view(twin, 5).slice(),
     setParams: c => view(params, 5).set([c.kappa, c.lambda, c.zeta, c.drive, c.omega]),
-    start: (th1, th2) => e.pendula_start(state, 5, twin, 5, th1, th2),
+    start(th1, th2) {
+      e.pendula_start(state, 5, twin, 5, th1, th2);
+      view(rel, 5).set(view(state, 5));
+    },
     stepSize: () => e.pendula_step_size(params, 5),
     // Advances both trajectories in chunks so no section points are dropped.
     // Returns a fresh Float64Array of x, y, x, y, ... pairs.
@@ -48,7 +54,9 @@ export async function loadEngine(bytes) {
     },
     separation: () => e.pendula_separation(state, 5, twin, 5),
     energy: () => e.pendula_energy(state, 5, params, 5),
-    growth: span => e.pendula_growth(state, 5, params, 5, span),
+    // Both growth estimates start from the release set by start(), with the current params.
+    growth: span => e.pendula_growth(rel, 5, params, 5, span),
+    growthAfter: (skip, span) => e.pendula_growth_after(rel, 5, params, 5, skip, span),
     preset(i) {
       if (!e.pendula_preset(i, pre, 7)) return null;
       const [kappa, lambda, zeta, drive, omega, th1, th2] = view(pre, 7);

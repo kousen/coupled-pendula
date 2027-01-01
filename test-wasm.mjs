@@ -130,3 +130,34 @@ async function freshExports() {
   const out = e.blood_alloc(32, 16) >>> 0;
   assert.throws(() => e.pendula_preset(0, out, 4), WebAssembly.RuntimeError);
 }
+
+// The growth rate is measured from the release, however far the run has advanced.
+engine.setParams(reg);
+engine.start(reg.th1, reg.th2);
+const atRelease = engine.growth(400);
+engine.advance(1000);
+assert.equal(engine.growth(400), atRelease);
+assert.equal(engine.growthAfter(0, 400), atRelease);
+
+// A transient that outlasts the warmup: the first window grows, a later one does not.
+engine.setParams({ kappa: 0.2, lambda: 1, zeta: 0.1, drive: 1.2, omega: 0.667 });
+engine.start(6, 0);
+const early = engine.growth(400), later = engine.growthAfter(1600, 400);
+console.log('long transient growth', early, 'later', later);
+assert.ok(early > 0.03 && later < 0.01);
+
+// Oversized requests are refused quickly instead of running for hours.
+const began = performance.now();
+assert.ok(Number.isNaN(engine.growth(1e9)));
+assert.ok(Number.isNaN(engine.growthAfter(1e9, 400)));
+assert.ok(Number.isNaN(engine.growthAfter(-1, 400)));
+{
+  const e = await freshExports();
+  const buf = n => e.blood_alloc(8 * n, 16) >>> 0;
+  const st = buf(5), tw = buf(5), pr = buf(5), pts = buf(8);
+  new Float64Array(e.memory.buffer, pr, 5).set([0.3, 1, 0, 0, 1]);
+  e.pendula_start(st, 5, tw, 5, 90, 0);
+  assert.equal(e.pendula_advance(st, 5, tw, 5, pr, 5, 4294967295, pts, 8) >>> 0, 0);
+  assert.equal(new Float64Array(e.memory.buffer, st, 5)[0], 0);
+}
+assert.ok(performance.now() - began < 1000);

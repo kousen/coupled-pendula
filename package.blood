@@ -1,5 +1,5 @@
 Package {
     name: "pendula"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["pendula_preset", "pendula_start", "pendula_step_size", "pendula_advance", "pendula_separation", "pendula_energy", "pendula_growth"] }
+    ffi: Ffi { symbols: ["pendula_preset", "pendula_start", "pendula_step_size", "pendula_advance", "pendula_separation", "pendula_energy", "pendula_growth", "pendula_growth_after"] }
 }

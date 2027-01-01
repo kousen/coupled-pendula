@@ -117,7 +117,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
     <section class="panel">
       <h2>Separation from the twin</h2>
       <canvas id="div" role="img" aria-label="Distance between the two trajectories against time, on a log scale"></canvas>
-      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to 10⁻⁸ rad about once per time unit over 400 units (after skipping up to 20 drive periods, capped at 200 units, for damped driven runs).</p>
+      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to 10⁻⁸ rad about once per time unit over 400 units from the release (after skipping up to 20 drive periods, capped at 200 units, for damped driven runs). The same estimate is repeated 6,000 units later; when the two disagree, the readout shows both and says the motion is still settling.</p>
     </section>
     <section class="panel">
       <h2 id="sec-title">Poincaré section</h2>
@@ -162,22 +162,37 @@ let sx, sy, sxmax, symax, dt, dv, dEvery, chunks, trail;
 
 const isDriven = () => cfg.drive !== 0 && cfg.omega !== 0;
 
-function updateGrowth() {
+const kind = r => r > 0.03 ? 'exponential divergence' : r < -0.01 ? 'converging' : 'weak or negligible divergence';
+const signed = r => (r > 0 ? '+' : '') + r.toFixed(3);
+
+// Time units between the release and the second growth window.
+const LATER = 6000;
+
+function updateGrowth(seq) {
   const rate = eng.growth(400);
-  const label = rate > 0.03 ? 'exponential divergence' : rate < -0.01 ? 'converging' : 'weak or negligible divergence';
-  $('r-rate').textContent = Number.isFinite(rate) ? (rate > 0 ? '+' : '') + rate.toFixed(3) + ' ' + label : 'unavailable';
+  $('r-rate').textContent = Number.isFinite(rate) ? signed(rate) + ' ' + kind(rate) : 'unavailable';
+  if (!Number.isFinite(rate)) return;
+  // The second window costs up to about 0.1 s, so it runs after the first number is shown.
+  // A later window in a different band means the first one measured a transient.
+  growthTimer = setTimeout(() => {
+    if (seq !== growthSeq) return;
+    const later = eng.growthAfter(LATER, 400);
+    if (Number.isFinite(later) && kind(later) !== kind(rate) && Math.abs(later - rate) > 0.03) {
+      $('r-rate').textContent = `${signed(rate)} at first, ${signed(later)} later: still settling`;
+    }
+  }, 30);
 }
 
 function scheduleGrowth(immediate) {
   clearTimeout(growthTimer);
   const seq = ++growthSeq;
   if (immediate) {
-    updateGrowth();
+    updateGrowth(seq);
     return;
   }
   $('r-rate').textContent = 'computing…';
   growthTimer = setTimeout(() => {
-    if (seq === growthSeq) updateGrowth();
+    if (seq === growthSeq) updateGrowth(seq);
   }, 80);
 }
 
@@ -207,7 +222,8 @@ function advance(n) {
     for (let i = 0; i < pts.length && sx.length < 30000; i += 2) {
       sx.push(pts[i]); sy.push(pts[i + 1]);
       if (!driven && Math.abs(pts[i]) > sxmax) sxmax = Math.ceil(Math.abs(pts[i]) / Math.PI) * Math.PI;
-      if (Math.abs(pts[i + 1]) > symax) symax = Math.ceil(Math.abs(pts[i + 1]));
+      // Keep a margin, so a point is never drawn on the border where clipping hides it.
+      if (Math.abs(pts[i + 1]) > 0.9 * symax) symax = Math.ceil(Math.abs(pts[i + 1]) / 0.9);
     }
     const m = eng.main();
     trail.push([m[1], m[3]]);
