@@ -225,7 +225,7 @@ You need:
   installs it with:
 
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.29/tools/install/install.sh | sh -s -- --version 0.0.29
+  curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/e81cbcb1b714fe58b5f7105029795fb684385674/tools/install/install.sh | sh -s -- --version 0.0.29
   export PATH="$HOME/.blood/bin:$PATH"
   ```
 

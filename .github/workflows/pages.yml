@@ -21,7 +21,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       # Blood is pre-alpha, so the version is pinned; change it here and in README.md
       # together. The last line points Blood at wasm-ld, which the lld package may
       # install only under a versioned name such as wasm-ld-18.
@@ -29,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y lld
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.29/tools/install/install.sh | sh -s -- --version 0.0.29
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/e81cbcb1b714fe58b5f7105029795fb684385674/tools/install/install.sh | sh -s -- --version 0.0.29
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "BLOOD_WASM_LD=$(command -v wasm-ld || ls /usr/bin/wasm-ld-* | sort -V | tail -1)" >> "$GITHUB_ENV"
       - name: Test
@@ -38,10 +40,10 @@ jobs:
         run: ./build.sh
       - name: Test the compiled module
         run: node test-wasm.mjs
-      - uses: actions/configure-pages@v6
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       # web/ is the whole site: index.html and the pendula.wasm built above.
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: web
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

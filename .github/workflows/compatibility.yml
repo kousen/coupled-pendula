@@ -12,14 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Keep the installer fixed while testing the newest released toolchain.
       - name: Install latest Blood and WebAssembly linker
         run: |
           sudo apt-get update
           sudo apt-get install -y lld
-          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh -s -- --version latest
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/7bc3ee1bc780965abc8815382380e22496c302d1/tools/install/install.sh | sh -s -- --version latest
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           echo "BLOOD_WASM_LD=$(command -v wasm-ld || ls /usr/bin/wasm-ld-* | sort -V | tail -1)" >> "$GITHUB_ENV"
       - run: blood --version
