@@ -117,7 +117,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
     <section class="panel">
       <h2>Separation from the twin</h2>
       <canvas id="div" role="img" aria-label="Distance between the two trajectories against time, on a log scale"></canvas>
-      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to 10⁻⁸ rad about once per time unit over 400 units from the release (after skipping up to 20 drive periods, capped at 200 units, for damped driven runs). The same estimate is repeated 6,000 units later; when the two disagree, the readout shows both and says the motion is still settling.</p>
+      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The plot ignores shared whole turns. With zero coupling it ignores whole turns of either pendulum independently. The grey twin moves freely, while the growth estimate uses a separate twin reset to 10⁻⁸ rad about once per time unit over 400 units from the release (after skipping up to 20 drive periods, capped at 200 units, for damped driven runs). If the estimate 6,000 units later changes bands by more than 0.03 in growth rate, the readout shows both values. In damped, driven motion this may indicate a transient.</p>
     </section>
     <section class="panel">
       <h2 id="sec-title">Poincaré section</h2>
@@ -162,24 +162,17 @@ let sx, sy, sxmax, symax, dt, dv, dEvery, chunks, trail;
 
 const isDriven = () => cfg.drive !== 0 && cfg.omega !== 0;
 
-const kind = r => r > 0.03 ? 'exponential divergence' : r < -0.01 ? 'converging' : 'weak or negligible divergence';
-const signed = r => (r > 0 ? '+' : '') + r.toFixed(3);
-
-// Time units between the release and the second growth window.
-const LATER = 6000;
+import { growthText, LATER, SPAN } from './growth.mjs';
 
 function updateGrowth(seq) {
-  const rate = eng.growth(400);
-  $('r-rate').textContent = Number.isFinite(rate) ? signed(rate) + ' ' + kind(rate) : 'unavailable';
+  const rate = eng.growth(SPAN);
+  $('r-rate').textContent = growthText(rate);
   if (!Number.isFinite(rate)) return;
-  // The second window costs up to about 0.1 s, so it runs after the first number is shown.
-  // A later window in a different band means the first one measured a transient.
+  // Let the first estimate appear before computing the second window.
   growthTimer = setTimeout(() => {
     if (seq !== growthSeq) return;
-    const later = eng.growthAfter(LATER, 400);
-    if (Number.isFinite(later) && kind(later) !== kind(rate) && Math.abs(later - rate) > 0.03) {
-      $('r-rate').textContent = `${signed(rate)} at first, ${signed(later)} later: still settling`;
-    }
+    const later = eng.growthAfter(LATER, SPAN);
+    $('r-rate').textContent = growthText(rate, later, isDriven() && cfg.zeta > 0);
   }, 30);
 }
 

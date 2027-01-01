@@ -1,3 +1,4 @@
+import { growthText, LATER, SPAN } from './web/growth.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadEngine } from './web/engine.mjs';
@@ -161,3 +162,33 @@ assert.ok(Number.isNaN(engine.growthAfter(-1, 400)));
   assert.equal(new Float64Array(e.memory.buffer, st, 5)[0], 0);
 }
 assert.ok(performance.now() - began < 1000);
+
+// Validate the original request before splitting it into chunks.
+const before = engine.main(), beforeTwin = engine.twin();
+for (const n of [1_000_001, Infinity, NaN, -1, 0.5]) {
+  assert.throws(() => engine.advance(n), RangeError);
+  assert.deepEqual(engine.main(), before);
+  assert.deepEqual(engine.twin(), beforeTwin);
+}
+
+// One uncoupled bob almost completes an extra turn near the inverted equilibrium.
+engine.setParams({ kappa: 0, lambda: 1, drive: 0, omega: 1, zeta: 0 });
+engine.start(180, 0);
+engine.advance(2500);
+assert.ok(engine.separation() < 0.1);
+
+// A short model interval can still demand hundreds of millions of steps.
+engine.setParams({ kappa: 0.2, lambda: 1, drive: 1.2, omega: 1e7, zeta: 0.1 });
+engine.start(6, 0);
+assert.ok(Number.isNaN(engine.growth(400)));
+assert.ok(Number.isNaN(engine.growthAfter(400, 1)));
+
+// Conservative trajectories can move between growth bands without settling.
+engine.setParams({ kappa: 0.3, lambda: 1, drive: 0, omega: 1, zeta: 0 });
+engine.start(176, 0);
+const initial = engine.growth(SPAN), delayed = engine.growthAfter(LATER, SPAN);
+assert.match(growthText(initial, delayed, false), /growth varies over time$/);
+assert.match(growthText(early, later, true), /possible transient$/);
+assert.equal(growthText(0.031, 0.029, true), '+0.031 exponential divergence');
+assert.equal(growthText(0.05, NaN, true), '+0.050 exponential divergence');
+assert.equal(growthText(NaN), 'unavailable');

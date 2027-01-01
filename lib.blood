@@ -62,6 +62,9 @@ const MAX_GROWTH_WARMUP: f64 = 200.0
 /// Longest model time (skip plus span) one growth estimate will integrate, so a
 /// large finite request returns NaN instead of blocking the host for hours.
 const MAX_GROWTH_TIME: f64 = 1.0e5
+/// Per trajectory, including warmup. Allows the full 100,000-unit span
+/// throughout the slider ranges while bounding work at extreme frequencies.
+const MAX_GROWTH_STEPS: f64 = 11000000.0
 /// Most steps one `advance` call will take, for the same reason.
 const MAX_ADVANCE_STEPS: u64 = 1000000
 
@@ -201,9 +204,20 @@ pub fn step_size(p: Params) -> f64 {
 pub fn separation(a: State, b: State) -> f64 {
     let gap = nudge(b, a, -1.0)
     let turns = std.f64.TAU * std.f64.round((gap.th1 + gap.th2) / (2.0 * std.f64.TAU))
-    let d1 = gap.th1 - turns
-    let d2 = gap.th2 - turns
-    std.f64.sqrt(d1 * d1 + gap.w1 * gap.w1 + d2 * d2 + gap.w2 * gap.w2)
+    gap_norm(State { th1: gap.th1 - turns, th2: gap.th2 - turns, ..gap })
+}
+
+/// The spring distinguishes independent whole turns only when it is present.
+pub fn visual_separation(p: Params, a: State, b: State) -> f64 {
+    if p.kappa != 0.0 { return separation(a, b) }
+    let gap = nudge(b, a, -1.0)
+    gap_norm(State { th1: wrap(gap.th1), th2: wrap(gap.th2), ..gap })
+}
+
+// Time is common to both trajectories. Growth rescales this same raw gap
+// in the unwrapped coordinates used by the integrator.
+fn gap_norm(gap: State) -> f64 {
+    std.f64.sqrt(gap.th1 * gap.th1 + gap.w1 * gap.w1 + gap.th2 * gap.th2 + gap.w2 * gap.w2)
 }
 
 /// An angle brought into [-pi, pi]. An odd multiple of pi can land on either end.
@@ -302,7 +316,7 @@ fn growth_window(p: Params, s: State, skip: f64, span: f64, h: f64) -> f64 {
     if !std.f64.is_finite(raw_every) || raw_every > MAX_STEPS { return std.f64.NAN }
     let every: u64 = if raw_every < 1.0 { 1 } else { raw_every.to_u64() }
     let raw_steps = std.f64.ceil(span / h)
-    if !std.f64.is_finite(raw_steps) || raw_steps < 1.0 || raw_steps > MAX_STEPS { return std.f64.NAN }
+    if !std.f64.is_finite(raw_steps) || raw_steps < 1.0 || raw_steps > MAX_GROWTH_STEPS { return std.f64.NAN }
     let steps = raw_steps.to_u64()
     let a = s
     let b = twin_of(s)
@@ -310,16 +324,17 @@ fn growth_window(p: Params, s: State, skip: f64, span: f64, h: f64) -> f64 {
     let warmup = settle + skip
     if warmup > 0.0 {
         let raw_warm = std.f64.ceil(warmup / h)
-        if !std.f64.is_finite(raw_warm) || raw_warm < 0.0 || raw_warm > MAX_STEPS { return std.f64.NAN }
+        if !std.f64.is_finite(raw_warm) || raw_warm < 0.0 || raw_warm + raw_steps > MAX_GROWTH_STEPS { return std.f64.NAN }
         let warm_rem = raw_warm.to_u64()
         while warm_rem > 0 {
             let n = if warm_rem < every { warm_rem } else { every }
             warm_rem -= n
             a = run(p, a, h, n)
             b = run(p, b, h, n)
-            let d = separation(a, b)
+            let gap = nudge(b, a, -1.0)
+            let d = gap_norm(gap)
             if d == 0.0 || !std.f64.is_finite(d) { return std.f64.NAN }
-            b = nudge(a, nudge(b, a, -1.0), TWIN_OFFSET / d)
+            b = nudge(a, gap, TWIN_OFFSET / d)
         }
     }
     let remaining = steps
@@ -329,10 +344,11 @@ fn growth_window(p: Params, s: State, skip: f64, span: f64, h: f64) -> f64 {
         remaining -= n
         a = run(p, a, h, n)
         b = run(p, b, h, n)
-        let d = separation(a, b)
+        let gap = nudge(b, a, -1.0)
+        let d = gap_norm(gap)
         if d == 0.0 || !std.f64.is_finite(d) { return std.f64.NAN }
         sum += std.f64.ln(d / TWIN_OFFSET)
-        b = nudge(a, nudge(b, a, -1.0), TWIN_OFFSET / d)
+        b = nudge(a, gap, TWIN_OFFSET / d)
     }
     sum / (steps.to_f64() * h)
 }
@@ -405,6 +421,12 @@ pub fn export_advance(mut state: [f64], mut twin: [f64], params: [f64], n: u32, 
 @export("pendula_separation")
 pub fn export_separation(state: [f64], twin: [f64]) -> f64 {
     separation(state_of(state), state_of(twin))
+}
+
+/// See `visual_separation`. Keep pendula_separation for existing callers.
+@export("pendula_visual_separation")
+pub fn export_visual_separation(state: [f64], twin: [f64], params: [f64]) -> f64 {
+    visual_separation(params_of(params), state_of(state), state_of(twin))
 }
 
 /// See `energy`.

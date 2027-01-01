@@ -461,7 +461,7 @@ test "invalid parameters and extreme spans return NaN or zero safely" {
 }
 
 test "a later window exposes a chaotic transient that outlasts the warmup" {
-    // Settles to one repeating strobe point only after about 725 time units.
+    // The strobe points gradually converge after the initial growth window.
     let p = Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 1.2, omega: 0.667 }
     let s = release(6.0, 0.0)
     assert growth_rate(p, s, 400.0) > 0.03
@@ -500,4 +500,32 @@ test "oversized requests are refused instead of running for hours" {
     let out: Vec<f64> = Vec.filled(4, 0.0)
     assert advance(p, mut s, mut twin, 4000000000, mut out) == 0
     assert s.t == 0.0 && twin.t == 0.0
+}
+
+test "independent turns are equivalent only without a spring" {
+    let a = at_rest(0.0, 0.0)
+    let b = at_rest(std.f64.TAU, -2.0 * std.f64.TAU)
+    assert visual_separation(free(0.0, 1.0), a, b) < 1.0e-12
+    assert visual_separation(free(0.1, 1.0), a, b) > 6.0
+    let both = at_rest(std.f64.TAU, std.f64.TAU)
+    assert visual_separation(free(0.1, 1.0), a, both) < 1.0e-12
+    assert gap_norm(nudge(both, a, -1.0)) > 8.0
+}
+
+test "growth uses the same raw displacement for length and rescaling" {
+    // Strong negative damping (outside the sliders) separates the twins by
+    // multiple turns in a single round.
+    let p = Params { zeta: -14.0, ..free(0.0, 1.0) }
+    let s = release(0.0, 0.0)
+    let b = run(p, twin_of(s), 0.01, 100)
+    let raw = std.f64.hypot(std.f64.hypot(b.th1, b.th2), std.f64.hypot(b.w1, b.w2))
+    assert raw > separation(s, b) + 0.1
+    assert near(growth_rate(p, s, 1.0), std.f64.ln(raw / 1.0e-8), 1.0e-10)
+}
+
+test "growth budgets warmup and measurement together before integration" {
+    let p = Params { drive: 1.0, omega: 1.0e7, ..free(0.2, 1.0) }
+    let s = release(6.0, 0.0)
+    // Each four-unit interval fits independently. Together they exceed 11M steps.
+    assert std.f64.is_nan(growth_after(p, s, 4.0, 4.0))
 }

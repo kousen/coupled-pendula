@@ -35,8 +35,10 @@ export async function loadEngine(bytes) {
     stepSize: () => e.pendula_step_size(params, 5),
     // Advances both trajectories in chunks so no section points are dropped.
     // Returns a fresh Float64Array of x, y, x, y, ... pairs.
-    advance(n) {
-      const total = Math.max(0, Math.floor(Number(n) || 0));
+    advance(total) {
+      if (!Number.isInteger(total) || total < 0 || total > 1_000_000) {
+        throw new RangeError('advance requires an integer from 0 to 1,000,000');
+      }
       if (total <= OUT_POINTS) return advanceChunk(total);
       const chunks = [];
       let len = 0;
@@ -52,7 +54,7 @@ export async function loadEngine(bytes) {
       for (const pts of chunks) { joined.set(pts, off); off += pts.length; }
       return joined;
     },
-    separation: () => e.pendula_separation(state, 5, twin, 5),
+    separation: () => e.pendula_visual_separation(state, 5, twin, 5, params, 5),
     energy: () => e.pendula_energy(state, 5, params, 5),
     // Both growth estimates start from the release set by start(), with the current params.
     growth: span => e.pendula_growth(rel, 5, params, 5, span),

@@ -7,7 +7,7 @@ strange attractor.
 **Live demo:** https://kousen.github.io/coupled-pendula/
 
 The physics is written in [Blood](https://github.com/anomalyco/blood) and compiled to
-a WebAssembly module of about 17 KB. The page draws and handles the controls. The
+a WebAssembly module of about 22 KB. The page draws and handles the controls. The
 integration, the energy, the twin separation, the growth rate, the section points and
 the preset values all come from the Blood code.
 
@@ -36,10 +36,13 @@ section plot.
 separation. This can occur near an unstable equilibrium too. Try κ = ζ = A = 0
 with release angles 180° and 0°. The first pendulum starts balanced upside down.
 A small perturbation grows rapidly even though the pendula are independent.
-Once the twin is far away, the slope no longer measures local growth. The distance
-ignores whole turns that both pendula have made together, because shifting both angles
-by 360° gives the same physical state. So the curve levels off near the size of the
-motion and does not keep climbing as the twins wind different numbers of turns.
+Once the twin is far away, the slope no longer measures local growth.
+
+With a spring, the plot measures distance to the nearest equivalent state obtained
+by shifting both angles together by whole turns. A turn by just one pendulum changes
+the spring twist, so relative winding still counts. With κ = 0, each angle wraps
+independently. These rules remove equivalent turns from the distance without
+guaranteeing that the distance will level off.
 
 **Section** (right plot). A way to see a long run as a set of dots.
 
@@ -59,31 +62,55 @@ the change in energy since the release; it appears only with no damping and no d
 where the energy should be constant, so it shows the integrator's error. `growth rate`
 estimates the finite-time growth of a small perturbation over 400 time units. For damped
 driven runs it first integrates and renormalizes through a warmup transient of up to 20
-drive periods (capped at 200 time units), which removes short chaotic transients. The
+drive periods (capped at 200 time units), which can reduce the effect of short transients. The
 estimate always starts from the release, however far the animation has run. A separate twin starts displaced by `0.8×10⁻⁸` in θ₁ and `0.6×10⁻⁸` in θ₂
-(total distance 10⁻⁸ rad). About once per time unit the estimator records the natural log
+(total distance 10⁻⁸ rad). The estimator uses the raw, unwrapped displacement for both measurement and
+rescaling. About once per time unit it records the natural log
 of the distance ratio and restores the original distance along the current separation
 direction. It divides the sum by elapsed time. Longer intervals can let damping erase
-the difference in floating-point arithmetic. If the difference vanishes, the page reports
-“unavailable”.
+the difference in floating-point arithmetic. If the first estimate fails, the page reports “unavailable”. If only
+the later estimate fails, the first estimate stays visible.
 
 The page labels rates above 0.03 “exponential divergence”, below −0.01
 “converging”, and the rest “weak or negligible divergence”. These thresholds
 describe a finite run. The initial perturbation still samples a single direction in
 phase space, so a finite run can miss the fastest-growing direction early on.
 
-A chaotic transient can outlast the warmup. With κ = 0.2, ζ = 0.1, A = 1.2, Ω = 0.667 and
-release 6°, 0°, the first window gives +0.068, yet the strobe section settles to one
-repeating point after about 725 time units. The page therefore repeats the estimate over
-a second 400-unit window that starts 6,000 units later. When the two windows fall in
-different bands and differ by more than 0.03, the readout shows both, as in
-“+0.068 at first, −0.005 later: still settling”.
+### Comparing the two windows
 
-Transient lifetimes have a long tail, so this check is not complete. In a grid of 120
-damped driven settings within the slider ranges, the first window disagreed with the
-rate measured after 40,000 time units in 15. The second window flags 11 of those and
-none of the other 105. The remaining 4 have transients longer than 6,400 time units and
-still read as “exponential divergence”.
+The second 400-unit window starts 6,000 time units after the first. Both start
+times include the same initial warmup. The page shows both rates when they fall
+in different bands **and** differ by more than 0.03.
+
+- **Damped and driven.** Try κ = 0.2, ζ = 0.1, A = 1.2, Ω = 0.667, λ = 1 and
+  release angles 6°, 0°. The readout shows “+0.068 at first, −0.005 later ·
+  possible transient”. The strobe points gradually approach a single point.
+  The distance between consecutive samples is about 0.012 at t = 725 and
+  0.0008 at t = 1,130. A settling time depends on the tolerance you choose.
+- **Other runs.** Try κ = 0.3, ζ = A = 0, λ = 1 and release angles 176°, 0°.
+  The readout shows “+0.085 at first, +0.004 later · growth varies over time”.
+  The system conserves energy. A third window after 40,000 units gives +0.079.
+
+### Reproduce the 120-setting comparison
+
+Run `node growth-grid.mjs > growth-grid.csv` from the project root. This optional
+experiment writes one row per setting and prints a summary to standard error.
+It uses every combination of the following values with λ = 1 and release angles
+6°, 0°.
+
+| Parameter | Values |
+|---|---|
+| A | 0.8, 1.1, 1.4, 1.7, 2.0 |
+| Ω | 0.5, 0.667, 0.9, 1.2 |
+| ζ | 0.05, 0.1, 0.25 |
+| κ | 0.1, 0.3 |
+
+The script compares the first window with windows starting 6,000 and 40,000
+units later, applying the same band and difference thresholds to both comparisons.
+For the committed module, the first and 40,000-unit estimates disagree in 15
+settings. The 6,000-unit check flags 11 of those, misses four and flags none
+of the other 105. The reference is itself a finite window. These counts describe
+this grid and do not establish the eventual behavior of any trajectory.
 
 ### Why does Regular have a positive growth rate?
 
@@ -128,7 +155,8 @@ period, and the strobe section samples exactly once per period.
 
 ## How the page uses the module
 
-`web/index.html` fetches `web/pendula.wasm` and uses `web/engine.mjs` to call seven exported functions. The
+`web/index.html` fetches `web/pendula.wasm` and uses `web/engine.mjs` to call eight
+of the nine physics exports. The
 module imports nothing. Arrays are `f64` buffers in the module's memory, which the page
 allocates once with the exported `blood_alloc(bytes, align)`. Each array is passed as
 two arguments, a pointer and a length.
@@ -147,14 +175,24 @@ two arguments, a pointer and a length.
 | `pendula_step_size` | `params` | the step size for those parameters |
 | `pendula_advance` | `state`, `twin`, `params`, n, section `out` | advances both by n steps in place; returns the number of section points written. More than 1,000,000 steps in one call is refused: nothing moves and the result is 0 |
 | `pendula_separation` | `state`, `twin` | distance between them, ignoring whole turns made by both pendula together |
+| `pendula_visual_separation` | `state`, `twin`, `params` | distance used by the page, wrapping angles independently when κ = 0 and together otherwise |
 | `pendula_energy` | `state`, `params` | total energy |
 | `pendula_growth` | `state`, `params`, span | growth rate over `span` time units; does not change `state` |
 | `pendula_growth_after` | `state`, `params`, skip, span | the same, after integrating `skip` more time units first |
 
-A slice that is too short makes the module trap, and so does passing the same buffer
-as both `state` and `twin`. Both growth exports return NaN for parameters or spans that
-are not finite, and when skip + span exceeds 100,000 time units, so a single call cannot
-block the page for long.
+An out-of-bounds slice access traps, as do overlapping mutable state and
+twin buffers. The JavaScript wrapper checks the entire request before chunking
+it. `advance(n)` throws `RangeError` unless n is an integer from 0 to 1,000,000.
+The raw export retains its zero return for oversized requests. Zero can also
+mean a successful advance with no section points.
+
+The JavaScript growth methods use the release saved by `start` and the current
+parameters. The raw exports use the supplied state. Both exports return NaN
+for nonfinite parameters, nonpositive λ, invalid step size, nonfinite skip or
+span, negative skip, nonpositive span or skip + span above 100,000 time units.
+They also reject a combined warmup, skip and measurement exceeding 11,000,000
+integration steps per trajectory. This bounds the work even at very high drive
+frequencies. Calls are synchronous and can still delay the browser.
 
 ## Layout
 
@@ -164,6 +202,7 @@ block the page for long.
 - `package.blood`: the package manifest. It lists the exported symbols.
 - `web/index.html`: the page. It draws and handles the controls; it does no integration.
 - `web/engine.mjs` and `test-wasm.mjs` share the browser interface with the Node.js integration tests.
+- `web/growth.mjs` defines the window lengths and comparison rules shared by the page and `growth-grid.mjs`.
 - `web/pendula.wasm`: the built module, committed so the page can be served locally
   without a build. The deploy workflow rebuilds it from source.
 - `build.sh`: rebuilds the module.
@@ -213,8 +252,8 @@ The separate [compatibility workflow](.github/workflows/compatibility.yml) runs 
   range (down to 10⁻¹⁶ on the separation plot).
 - The growth rate is a finite-time estimate; for damped driven runs it skips a warmup
   of up to 20 drive periods (capped at 200 time units), while undriven runs start from
-  release. The readout uses fixed thresholds. A second window 6,000 units later flags
-  a transient that outlasts the warmup, but not one longer than about 6,400 time units.
+  release. The readout uses fixed thresholds. Two windows can miss a
+  long transient or disagree even when there is no dissipative settling.
 - The driven strobe section is a 2D projection of a 4D map onto (θ₁ mod 360°, θ₁′), so
   distinct winding states of θ₁ and θ₂ are projected together.
 - The step size is fixed. With no damping or drive, the `drift` readout shows how well
