@@ -159,13 +159,17 @@ let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let sx, sy, symax, dt, dv, dEvery, chunks, trail;
 
 // The physics lives in lib.blood. Slices cross the boundary as (pointer, length).
+// Angles inside state and twin are radians; start() and the presets take degrees.
 async function loadEngine() {
   const bytes = await (await fetch('pendula.wasm')).arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const e = instance.exports;
   e.__wasm_call_ctors?.();
   const alloc = n => e.blood_alloc(8 * n, 16) >>> 0;
+  // f64 buffers in the module's memory: state, twin and params (5 each), up to
+  // 4 section points as x, y pairs (8), one preset (7). Layouts are in lib.blood.
   const state = alloc(5), twin = alloc(5), params = alloc(5), out = alloc(8), pre = alloc(7);
+  // Views are made afresh on every use: growing the memory would detach an old one.
   const view = (p, n) => new Float64Array(e.memory.buffer, p, n);
   return {
     size: bytes.byteLength,
@@ -194,6 +198,7 @@ function reset() {
   h = eng.stepSize();
   E0 = eng.energy();
   acc = 0; chunks = 0;
+  // The chaotic / converging / regular cut-offs are this page's labels, not the model's.
   const rate = eng.growth(400);
   $('r-rate').textContent = (rate > 0 ? '+' : '') + rate.toFixed(2) + (rate > 0.03 ? ' chaotic' : rate < -0.01 ? ' converging' : ' regular');
   sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 3; trail = [];
@@ -205,6 +210,7 @@ function reset() {
 }
 
 // Advance n steps in chunks of 4, filling the plot buffers after each chunk.
+// A step adds at most one section point and `out` holds 4, so none are dropped.
 function advance(n) {
   for (let done = 0; done < n; done += 4) {
     const pts = eng.advance(Math.min(4, n - done));
@@ -252,6 +258,8 @@ function drawStage(col) {
     ctx.globalAlpha = 1;
   }
 
+  // The coupling, drawn as a straight link for recognition only: the model's spring
+  // is torsional and depends on th2 - th1, not on the distance between these points.
   ctx.strokeStyle = col.muted; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
   ctx.beginPath(); ctx.moveTo(...tip(x1, 0.35 * L, m[1])); ctx.lineTo(...tip(x2, 0.35 * L, m[3])); ctx.stroke();
   ctx.setLineDash([]);
@@ -262,11 +270,13 @@ function drawStage(col) {
     ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, by); ctx.stroke();
     ctx.beginPath(); ctx.arc(bx, by, r, 0, TAU); ctx.fill();
   };
+  // Twin first, so the main pendula are drawn over it.
   rod(x1, L, t[1], col.muted, 1, 4);
   rod(x2, L * cfg.lambda, t[3], col.muted, 1, 4);
   rod(x1, L, m[1], col.p1, 2.5, 9);
   rod(x2, L * cfg.lambda, m[3], col.p2, 2.5, 9);
 
+  // Arc at pivot 1: the drive torque at this instant, its sweep in proportion.
   if (cfg.drive > 0) {
     const push = cfg.drive * Math.cos(cfg.omega * m[0]) / 2;
     ctx.strokeStyle = col.ink; ctx.lineWidth = 2;
@@ -334,6 +344,7 @@ function draw() {
 function frame(now) {
   const elapsed = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) {
+    // The speed slider is log10 of model time units per second; acc is model time owed.
     acc += 10 ** cfg.speed * elapsed;
     const n = Math.min(4000, Math.floor(acc / h));
     acc -= n * h;
@@ -373,6 +384,8 @@ function start(saved) {
   requestAnimationFrame(t => { last = t; frame(t); });
 }
 
+// Optional host hook for keeping the settings across reloads. Where the host does
+// not provide it, as on GitHub Pages, the page just starts on the chaos preset.
 const hot = window.claude?.hot;
 try {
   eng = await loadEngine();

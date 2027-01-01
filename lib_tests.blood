@@ -122,12 +122,18 @@ test "driven step size fits a whole number of steps into one drive period" {
 test "wrap brings angles into minus pi to pi" {
     assert near(wrap(1.5 * std.f64.PI), -0.5 * std.f64.PI, 1.0e-12)
     assert near(wrap(-7.0 * std.f64.TAU + 0.25), 0.25, 1.0e-12)
+    assert wrap(3.0) == 3.0 && wrap(-3.0) == -3.0
+}
+
+test "separation is the distance in angles and velocities, ignoring time" {
+    let b = State { t: 9.0, th1: 1.0, w1: 2.0, th2: 4.0, w2: 10.0 }
+    assert near(separation(at_rest(0.0, 0.0), b), 11.0, 1.0e-12)
 }
 
 test "section records pendulum 2 where pendulum 1 swings up through the vertical" {
     let p = free(0.3, 1.0)
-    let before = State { t: 0.0, th1: -0.01, w1: 1.0, th2: 1.0, w2: 2.0 }
-    let after = State { t: 0.04, th1: 0.03, w1: 1.0, th2: 1.4, w2: 2.4 }
+    let before = State { t: 0.0, th1: -0.01, w1: 1.0, th2: 1.0 + std.f64.TAU, w2: 2.0 }
+    let after = State { t: 0.04, th1: 0.03, w1: 1.0, th2: 1.4 + std.f64.TAU, w2: 2.4 }
     let .Some(pt) = section_point(p, before, after) else {
         assert false
         return
@@ -142,6 +148,19 @@ test "section ignores a downward pass and a pass over the top" {
     assert down.is_none() && over.is_none()
 }
 
+test "driven section records pendulum 1 once per drive period after the transient" {
+    let p = Params { drive: 0.6, omega: 1.2, ..free(0.2, 1.0) }
+    let period = std.f64.TAU / 1.2
+    let s = State { t: 21.0 * period, th1: 0.5 + std.f64.TAU, w1: 0.7, th2: 0.3, w2: -0.2 }
+    let .Some(pt) = section_point(p, s, s) else {
+        assert false
+        return
+    }
+    assert near(pt.x, 0.5, 1.0e-12) && pt.y == 0.7
+    assert section_point(p, s, State { t: 20.0 * period, ..s }).is_none()
+    assert section_point(p, s, State { t: 20.5 * period, ..s }).is_none()
+}
+
 test "strobe section of the limit cycle preset settles on one repeated point" {
     let .Some(pr) = preset(3) else {
         assert false
@@ -153,6 +172,8 @@ test "strobe section of the limit cycle preset settles on one repeated point" {
     let count = advance(pr.params, mut s, mut twin, 40 * steps_per_period(pr.params), mut out)
     assert count == 20
     assert near(out[36], out[38], 1.0e-6) && near(out[37], out[39], 1.0e-6)
+    // The run ends on a strobe, so the last point written is the final state.
+    assert out[38] == wrap(s.th1) && out[39] == s.w1
 }
 
 test "advance moves both trajectories exactly as run does" {
@@ -176,8 +197,23 @@ test "advance drops section points that do not fit" {
 
 // ---- Presets: each test holds a preset to what the page says about it ----
 
-test "there are exactly five presets" {
-    assert preset(4).is_some() && preset(5).is_none()
+test "release turns degrees into radians and starts at rest" {
+    let s = release(90.0, -180.0)
+    assert near(s.th1, 0.5 * std.f64.PI, 1.0e-12) && near(s.th2, -std.f64.PI, 1.0e-12)
+    assert s.t == 0.0 && s.w1 == 0.0 && s.w2 == 0.0
+}
+
+test "beats preset hands the swing over to pendulum 2" {
+    let .Some(pr) = preset(0) else {
+        assert false
+        return
+    }
+    let alone = free(0.0, 1.0)
+    let start = release(pr.th1, pr.th2)
+    let end = run(pr.params, start, 0.01, 6000)
+    let e0 = energy(alone, start)
+    assert energy(alone, State { th2: 0.0, w2: 0.0, ..end }) < 0.1 * e0
+    assert energy(alone, State { th1: 0.0, w1: 0.0, ..end }) > 0.9 * e0
 }
 
 test "beats preset barely separates" {
@@ -220,9 +256,15 @@ test "entry points agree with the library functions" {
     let s = start
     let t = twin_of(start)
     let want: Vec<f64> = Vec.filled(8, 0.0)
-    let count = advance(p, mut s, mut t, 300, mut want)
-    assert export_advance(mut state, mut twin, params, 300, mut out).to_u64() == count
-    assert same(state_of(state), s) && same(state_of(twin), t)
+    let n = 22 * steps_per_period(p)
+    let count = advance(p, mut s, mut t, n, mut want)
+    assert count == 2
+    assert export_advance(mut state, mut twin, params, n.to_u32(), mut out).to_u64() == count
+    assert out[0] == want[0] && out[1] == want[1] && out[2] == want[2] && out[3] == want[3]
+    // The page reads these slots directly: (t, th1, w1, th2, w2).
+    assert state[0] == s.t && state[1] == s.th1 && state[2] == s.w1 && state[3] == s.th2 && state[4] == s.w2
+    assert same(state_of(twin), t)
+    assert export_energy(state, params) == energy(p, s)
 }
 
 test "preset entry point writes the preset in page order" {

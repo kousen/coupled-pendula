@@ -2,19 +2,21 @@
 /// Pendulum 1 can be driven by a sinusoidal torque; both joints have viscous damping.
 ///
 /// Units: time in sqrt(l1/g), energy in m*g*l1 (equal masses).
+/// Angles are in radians, measured from hanging straight down, unless a name or
+/// comment says degrees.
 namespace pendula
 
 @derive(Copy)
 pub struct Params {
-    /// Coupling strength: spring stiffness relative to gravity.
+    /// Coupling strength: torsional spring stiffness k / (m*g*l1).
     pub kappa: f64
     /// Length ratio l2/l1 (detuning).
     pub lambda: f64
-    /// Viscous damping on each joint.
+    /// Damping ratio: adds -2*zeta*w to each angular acceleration.
     pub zeta: f64
     /// Drive torque amplitude on pendulum 1.
     pub drive: f64
-    /// Drive frequency.
+    /// Drive angular frequency: the torque is drive * cos(omega * t).
     pub omega: f64
 }
 
@@ -28,7 +30,7 @@ pub struct State {
     pub w2: f64
 }
 
-/// A point on the section plot: an angle in (-pi, pi] and an angular velocity.
+/// A point on the section plot: an angle in [-pi, pi] and an angular velocity.
 @derive(Copy)
 pub struct Point {
     pub x: f64
@@ -166,14 +168,15 @@ pub fn separation(a: State, b: State) -> f64 {
     std.f64.sqrt(gap.th1 * gap.th1 + gap.w1 * gap.w1 + gap.th2 * gap.th2 + gap.w2 * gap.w2)
 }
 
-/// An angle brought into (-pi, pi].
+/// An angle brought into [-pi, pi]. An odd multiple of pi can land on either end.
 pub fn wrap(x: f64) -> f64 {
     x - std.f64.TAU * std.f64.round(x / std.f64.TAU)
 }
 
 /// The point one step adds to the section plot, if any.
 /// Driven: pendulum 1 once per drive period, after the transient.
-/// Undriven: pendulum 2 at the moment pendulum 1 swings up through the vertical.
+/// Undriven: pendulum 2 at the moment pendulum 1 passes straight down (th1 = 0
+/// mod 2 pi) with th1 increasing, interpolated linearly between the two states.
 pub fn section_point(p: Params, before: State, after: State) -> Option<Point> {
     if driven(p) {
         let per = steps_per_period(p)
@@ -234,7 +237,10 @@ pub fn growth_rate(p: Params, s: State, span: f64) -> f64 {
 }
 
 // ---- Host entry points ----
-// `state` and `twin` are (t, th1, w1, th2, w2); `params` is (kappa, lambda, zeta, drive, omega).
+// The host passes each slice as two arguments, (pointer, length in f64s).
+// `state` and `twin` are 5 values (t, th1, w1, th2, w2), angles in radians;
+// `params` is 5 values (kappa, lambda, zeta, drive, omega). A slice that is too
+// short traps, and so do two `mut` slices that overlap.
 
 fn params_of(v: [f64]) -> Params {
     Params { kappa: v[0], lambda: v[1], zeta: v[2], drive: v[3], omega: v[4] }
@@ -253,7 +259,8 @@ fn put(mut v: [f64], s: State) {
 }
 
 /// Write preset i into `out` as (kappa, lambda, zeta, drive, omega, th1, th2), angles
-/// in degrees. Returns 1, or 0 when there is no such preset.
+/// in degrees; `out` needs room for 7 values. Returns 1, or 0 when there is no such
+/// preset, leaving `out` untouched.
 @export("pendula_preset")
 pub fn export_preset(i: u32, mut out: [f64]) -> u32 {
     let .Some(pr) = preset(i.to_u64()) else { return 0 }
@@ -281,7 +288,8 @@ pub fn export_step_size(params: [f64]) -> f64 {
     step_size(params_of(params))
 }
 
-/// See `advance`. Updates `state` and `twin` in place.
+/// See `advance`. Updates `state` and `twin` in place. Returns the number of
+/// section points, so the first 2 * that many values of `out` are valid.
 @export("pendula_advance")
 pub fn export_advance(mut state: [f64], mut twin: [f64], params: [f64], n: u32, mut out: [f64]) -> u32 {
     let s = state_of(state)
