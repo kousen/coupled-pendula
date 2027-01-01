@@ -7,7 +7,7 @@ strange attractor.
 **Live demo:** https://kousen.github.io/coupled-pendula/
 
 The physics is written in [Blood](https://github.com/anomalyco/blood) and compiled to
-a WebAssembly module of about 16 KB. The page draws and handles the controls. The
+a WebAssembly module of about 17 KB. The page draws and handles the controls. The
 integration, the energy, the twin separation, the growth rate, the section points and
 the preset values all come from the Blood code.
 
@@ -27,29 +27,52 @@ except Speed restarts the run from the release angles.
 All presets use λ = 1. The page opens on Chaos.
 
 **The twin.** Next to the two pendula the page integrates a second copy of the system
-whose pendulum 1 starts 10⁻⁸ rad away. It is drawn in grey. How fast the twin leaves
-the original is the test for chaos.
+whose pendulum 1 starts 10⁻⁸ rad away. It is drawn in grey. Watch how this tiny change grows or shrinks, then compare the section plot.
 
 **Separation from the twin** (left plot). Distance between the system and its twin in
-(θ₁, θ₁′, θ₂, θ₂′), on a log scale against time. A straight rising line is exponential
-growth, which is chaos. A flat or slowly rising line is regular motion. A falling line
-means the two copies are converging on the same orbit.
+(θ₁, θ₁′, θ₂, θ₂′), on a log scale against time. A straight rising segment indicates exponential
+separation. This can occur near an unstable equilibrium too. Try κ = ζ = A = 0
+with release angles 180° and 0°. The first pendulum starts balanced upside down.
+A small perturbation grows rapidly even though the pendula are independent.
+Once the twin is far away, the slope no longer measures local growth.
 
 **Section** (right plot). A way to see a long run as a set of dots.
 
 - No drive (Poincaré section): one dot, at (θ₂, θ₂′), each time pendulum 1 passes
-  straight down while moving in the positive direction. Dots on a closed curve mean
-  regular motion. Dots scattered over an area mean chaos.
+  straight down while moving in the positive direction. A closed curve suggests
+  regular motion. A cloud of points can indicate chaos.
 - With a drive (strobe section): one dot, at (θ₁, θ₁′), once per drive period, after
-  the first 20 periods are skipped. One dot is a limit cycle, a few dots are a longer
-  cycle, and a folded, dusty shape is a strange attractor.
+  the first 20 periods are skipped. One repeating dot suggests a limit cycle, several repeating dots
+  a longer cycle, and a folded cloud a possible strange attractor.
 
 **Readouts.** `t` is model time. `energy` is the total mechanical energy. `drift` is
 the change in energy since the release; it appears only with no damping and no drive,
 where the energy should be constant, so it shows the integrator's error. `growth rate`
-is an estimate of the largest Lyapunov exponent over the first 400 time units after
-the release. The page labels it chaotic above 0.03, converging below −0.01 and regular
-in between.
+estimates the finite-time growth of a small perturbation over the first 400 time
+units. A separate twin starts displaced in θ₁. About once per time unit the
+estimator records the natural log of the distance ratio and restores the original
+distance along the current separation direction. It divides the sum by elapsed
+time. Longer intervals can let damping erase the difference in floating-point
+arithmetic. If the difference vanishes, the page reports “unavailable”.
+
+The page labels rates above 0.03 “exponential divergence”, below −0.01
+“converging”, and the rest “weak or negligible divergence”. These thresholds
+describe a finite run. The perturbation can miss the fastest-growing direction,
+especially with κ = 0 when the second pendulum evolves independently.
+
+### Why does Regular have a positive growth rate?
+
+For approximately linear separation, the estimated rate behaves like ln(Ct)/t,
+which tends to zero. Running the compiled module for longer spans gives:
+
+| Model time | Beats | Regular |
+|---:|---:|---:|
+| 400 | 0.006540 | 0.010814 |
+| 1,600 | 0.002498 | 0.003545 |
+| 6,400 | 0.000843 | 0.001121 |
+
+Both estimates fall toward zero. Compare this trend with the closed curve in
+the Regular section before interpreting a small positive value as chaos.
 
 ## Model
 
@@ -80,7 +103,7 @@ period, and the strobe section samples exactly once per period.
 
 ## How the page uses the module
 
-`web/index.html` fetches `web/pendula.wasm` and calls seven exported functions. The
+`web/index.html` fetches `web/pendula.wasm` and uses `web/engine.mjs` to call seven exported functions. The
 module imports nothing. Arrays are `f64` buffers in the module's memory, which the page
 allocates once with the exported `blood_alloc(bytes, align)`. Each array is passed as
 two arguments, a pointer and a length.
@@ -112,6 +135,7 @@ as both `state` and `twin`.
 - `lib_tests.blood`: the tests.
 - `package.blood`: the package manifest. It lists the exported symbols.
 - `web/index.html`: the page. It draws and handles the controls; it does no integration.
+- `web/engine.mjs` and `test-wasm.mjs` share the browser interface with the Node.js integration tests.
 - `web/pendula.wasm`: the built module, committed so the page can be served locally
   without a build. The deploy workflow rebuilds it from source.
 - `build.sh`: rebuilds the module.
@@ -141,12 +165,15 @@ Then, from the repository root:
 blood test     # periods, energy, damping, drive, integrator order, sections, presets
 blood check    # type-check without running anything
 ./build.sh     # rebuilds web/pendula.wasm
+node test-wasm.mjs  # compiled module checks, Node.js 20+ with no dependencies
 python3 -m http.server --directory web    # then open http://localhost:8000
 ```
 
 The page has to be served over HTTP, because it fetches the module. Opening
 `index.html` directly as a file usually fails. You can serve and change the page without
 installing Blood, since the built module is committed.
+
+The separate [compatibility workflow](.github/workflows/compatibility.yml) runs weekly or manually against the latest Blood release. It checks the package, runs both test suites and builds the module without deploying. The Pages workflow stays pinned.
 
 ## Limitations
 
@@ -156,7 +183,7 @@ installing Blood, since the built module is committed.
 - The twin is never pulled back on the page. Once it has fully separated, the left plot
   has nothing more to say, and in chaotic runs the line leaves the top of the plot.
 - The growth rate is a finite-time estimate from the release, so it includes the
-  transient. The chaotic, regular and converging labels are fixed cut-offs.
+  transient. The readout uses fixed thresholds.
 - The step size is fixed. With no damping or drive, the `drift` readout shows how well
   energy is conserved.
 

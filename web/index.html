@@ -88,6 +88,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
         <span>growth rate <b id="r-rate"></b></span>
       </div>
       <p class="cap"><span class="sw" style="background:var(--p1)"></span>pendulum 1 <span class="sw" style="background:var(--p2);margin-left:10px"></span>pendulum 2 <span class="sw" style="background:var(--muted);margin-left:10px"></span>twin, started 10⁻⁸ rad away</p>
+      <p class="cap">The dashed link represents a torsional spring. Its torque depends on the difference in angles, including full turns, even when the rods look aligned.</p>
     </section>
 
     <aside class="panel controls" aria-label="Controls">
@@ -116,7 +117,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
     <section class="panel">
       <h2>Separation from the twin</h2>
       <canvas id="div" role="img" aria-label="Distance between the two trajectories against time, on a log scale"></canvas>
-      <p class="cap">Distance in state space between the pendula and their twin. A straight rising line on this log scale is exponential growth, the signature of chaos; its slope is the largest Lyapunov exponent. The growth rate above the plot is that exponent, estimated over the first 400 time units.</p>
+      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to a tiny distance about once per time unit over the first 400 units.</p>
     </section>
     <section class="panel">
       <h2 id="sec-title">Poincaré section</h2>
@@ -158,39 +159,6 @@ let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Plot buffers: section points, twin separation over time, recent bob angles.
 let sx, sy, symax, dt, dv, dEvery, chunks, trail;
 
-// The physics lives in lib.blood. Slices cross the boundary as (pointer, length).
-// Angles inside state and twin are radians; start() and the presets take degrees.
-async function loadEngine() {
-  const bytes = await (await fetch('pendula.wasm')).arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  const e = instance.exports;
-  e.__wasm_call_ctors?.();
-  const alloc = n => e.blood_alloc(8 * n, 16) >>> 0;
-  // f64 buffers in the module's memory: state, twin and params (5 each), up to
-  // 4 section points as x, y pairs (8), one preset (7). Layouts are in lib.blood.
-  const state = alloc(5), twin = alloc(5), params = alloc(5), out = alloc(8), pre = alloc(7);
-  // Views are made afresh on every use: growing the memory would detach an old one.
-  const view = (p, n) => new Float64Array(e.memory.buffer, p, n);
-  return {
-    size: bytes.byteLength,
-    main: () => view(state, 5),
-    twin: () => view(twin, 5),
-    setParams: c => view(params, 5).set([c.kappa, c.lambda, c.zeta, c.drive, c.omega]),
-    start: (th1, th2) => e.pendula_start(state, 5, twin, 5, th1, th2),
-    stepSize: () => e.pendula_step_size(params, 5),
-    // Advances both trajectories; returns the section points found as x, y, x, y, ...
-    advance: n => view(out, 2 * e.pendula_advance(state, 5, twin, 5, params, 5, n, out, 8)),
-    separation: () => e.pendula_separation(state, 5, twin, 5),
-    energy: () => e.pendula_energy(state, 5, params, 5),
-    growth: span => e.pendula_growth(state, 5, params, 5, span),
-    preset(i) {
-      if (!e.pendula_preset(i, pre, 7)) return null;
-      const [kappa, lambda, zeta, drive, omega, th1, th2] = view(pre, 7);
-      return { kappa, lambda, zeta, drive, omega, th1, th2 };
-    },
-  };
-}
-
 function reset() {
   const driven = cfg.drive > 0;
   eng.setParams(cfg);
@@ -198,14 +166,15 @@ function reset() {
   h = eng.stepSize();
   E0 = eng.energy();
   acc = 0; chunks = 0;
-  // The chaotic / converging / regular cut-offs are this page's labels, not the model's.
+  // Describe the measured growth without classifying the orbit.
   const rate = eng.growth(400);
-  $('r-rate').textContent = (rate > 0 ? '+' : '') + rate.toFixed(2) + (rate > 0.03 ? ' chaotic' : rate < -0.01 ? ' converging' : ' regular');
+  const label = rate > 0.03 ? 'exponential divergence' : rate < -0.01 ? 'converging' : 'weak or negligible divergence';
+  $('r-rate').textContent = Number.isFinite(rate) ? (rate > 0 ? '+' : '') + rate.toFixed(3) + ' ' + label : 'unavailable';
   sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 3; trail = [];
   $('sec-title').textContent = driven ? 'Strobe section' : 'Poincaré section';
   $('sec-cap').textContent = driven
-    ? 'Angle and angular velocity of pendulum 1, sampled once per drive period after the first 20 periods. One point is a limit cycle; a few points are a longer cycle; a folded, dusty shape is a strange attractor.'
-    : 'Angle and angular velocity of pendulum 2, recorded each time pendulum 1 swings up through the vertical. Points on a closed curve mean regular motion; points scattered over an area mean chaos.';
+    ? 'Angle and angular velocity of pendulum 1, sampled once per drive period after the first 20 periods. One repeated point suggests a limit cycle, several repeating points a longer cycle, and a folded cloud a possible strange attractor.'
+    : 'Angle and angular velocity of pendulum 2, recorded each time pendulum 1 swings up through the vertical. A closed curve suggests regular motion. A cloud of points can indicate chaos.';
   $('r-drift-wrap').hidden = driven || cfg.zeta > 0;
 }
 
@@ -388,7 +357,10 @@ function start(saved) {
 // not provide it, as on GitHub Pages, the page just starts on the chaos preset.
 const hot = window.claude?.hot;
 try {
-  eng = await loadEngine();
+  const { loadEngine } = await import('./engine.mjs');
+  const response = await fetch('pendula.wasm');
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  eng = await loadEngine(await response.arrayBuffer());
   hot?.snapshot(() => cfg);
   hot?.ready ? hot.ready(start) : start(hot?.data ?? {});
 } catch (err) {

@@ -1,0 +1,29 @@
+name: Latest Blood compatibility
+on:
+  schedule:
+    - cron: '17 11 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install latest Blood and WebAssembly linker
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.29/tools/install/install.sh | sh -s -- --version latest
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_WASM_LD=$(command -v wasm-ld || ls /usr/bin/wasm-ld-* | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - run: blood --version
+      - run: blood check
+      - run: blood test
+      - run: ./build.sh
+      - run: node test-wasm.mjs
