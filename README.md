@@ -242,6 +242,32 @@ installing Blood, since the built module is committed.
 
 The separate [compatibility workflow](.github/workflows/compatibility.yml) runs weekly or manually against the latest Blood release. It checks the package, runs both test suites and builds the module without deploying. The Pages workflow stays pinned.
 
+### Running the tests with Blood 0.0.29
+
+Use `blood test` or `blood test --engine native` for the full suite. Both pass
+all 49 tests at v0.1.0. Forcing `blood test --engine vm` passes 37 and exits
+with a nonzero status because the VM stops 12 long integrations before it can
+evaluate their assertions. Blood reports these as `refused` with
+`step_budget_exceeded`.
+
+<details>
+<summary>12 tests that exceed the VM step budget at v0.1.0</summary>
+
+- `a later window exposes a chaotic transient that outlasts the warmup`
+- `beats preset barely separates`
+- `chaos preset separates exponentially`
+- `damped driven limit cycle with chaotic transient reports negative growth`
+- `entry points agree with the library functions`
+- `growth_after with no skip is growth_rate`
+- `later windows agree with the first for the presets`
+- `limit cycle preset pulls the twin back in`
+- `preset growth categories survive halving the integration step`
+- `regular preset barely separates`
+- `slow drive and strong damping retain the small swing decay rate`
+- `strange attractor preset separates exponentially`
+
+</details>
+
 ## Limitations
 
 - The animation draws the coupling as a straight dashed link between the rods, but the
