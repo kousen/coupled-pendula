@@ -87,7 +87,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
         <span id="r-drift-wrap">drift <b id="r-drift">0</b></span>
         <span>growth rate <b id="r-rate"></b></span>
       </div>
-      <p class="cap"><span class="sw" style="background:var(--p1)"></span>pendulum 1 <span class="sw" style="background:var(--p2);margin-left:10px"></span>pendulum 2 <span class="sw" style="background:var(--muted);margin-left:10px"></span>twin, started 10⁻⁸ rad away</p>
+      <p class="cap"><span class="sw" style="background:var(--p1)"></span>pendulum 1 <span class="sw" style="background:var(--p2);margin-left:10px"></span>pendulum 2 <span class="sw" style="background:var(--muted);margin-left:10px"></span>twin, started 10⁻⁸ rad away (0.8×10⁻⁸ on 1, 0.6×10⁻⁸ on 2)</p>
       <p class="cap">The dashed link represents a torsional spring. Its torque depends on the difference in angles, including full turns, even when the rods look aligned.</p>
     </section>
 
@@ -117,7 +117,7 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
     <section class="panel">
       <h2>Separation from the twin</h2>
       <canvas id="div" role="img" aria-label="Distance between the two trajectories against time, on a log scale"></canvas>
-      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to a tiny distance about once per time unit over the first 400 units.</p>
+      <p class="cap">A rising straight segment shows exponential separation. This can happen near an unstable equilibrium as well as in chaos. Compare the section plot. The grey twin moves freely, while the growth estimate uses a separate twin reset to 10⁻⁸ rad about once per time unit over 400 units (after skipping up to 20 drive periods, capped at 200 units, for damped driven runs).</p>
     </section>
     <section class="panel">
       <h2 id="sec-title">Poincaré section</h2>
@@ -129,14 +129,15 @@ legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; text
   <section class="panel">
     <h2>Model</h2>
     <div class="eq">θ₁″ = −sin θ₁ − 2ζ θ₁′ + κ(θ₂ − θ₁) + A cos Ωt<br>θ₂″ = −sin θ₂ / λ − 2ζ θ₂′ − κ(θ₂ − θ₁) / λ²</div>
-    <p class="cap">Time is measured in units of √(l₁/g) and energy in units of m g l₁. The spring is torsional, so the model stays valid when a pendulum goes over the top. Fourth-order Runge–Kutta, step 0.01, shortened slightly when driven so that a whole number of steps fits one drive period. <span id="engine"></span></p>
+    <p class="cap">Time is measured in units of √(l₁/g) and energy in units of m g l₁. Both pendula have linear velocity damping with equal decay rate ζ (equal to the damping ratio for pendulum 1, and for pendulum 2 when λ = 1; in general pendulum 2 has effective damping ratio ζ√λ). The spring is torsional, so the model stays valid when a pendulum goes over the top. Fourth-order Runge–Kutta, step 0.01, shortened slightly when driven so that a whole number of steps fits one drive period. <span id="engine"></span></p>
   </section>
 </div>
 
 <script type="module">
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
 const $ = id => document.getElementById(id);
-const wrap = x => ((x + Math.PI) % TAU + TAU) % TAU - Math.PI;
+const TRANSIENT_PERIODS = 20;
+const SEP_FLOOR = 1e-16;
 
 // Labels and notes for the presets. The numbers come from preset(i) in lib.blood, in this order.
 const PRESETS = [
@@ -154,44 +155,65 @@ const PRESETS = [
 const FIELDS = ['kappa', 'lambda', 'th1', 'th2', 'zeta', 'drive', 'omega', 'speed'];
 const cfg = { preset: 'chaos' };
 
-let eng, h, acc, E0, last = 0;
+let eng, h, acc, E0, last = 0, rafId = 0, growthTimer = 0, growthSeq = 0;
 let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Plot buffers: section points, twin separation over time, recent bob angles.
-let sx, sy, symax, dt, dv, dEvery, chunks, trail;
+let sx, sy, sxmax, symax, dt, dv, dEvery, chunks, trail;
 
-function reset() {
-  const driven = cfg.drive > 0;
+const isDriven = () => cfg.drive !== 0 && cfg.omega !== 0;
+
+function updateGrowth() {
+  const rate = eng.growth(400);
+  const label = rate > 0.03 ? 'exponential divergence' : rate < -0.01 ? 'converging' : 'weak or negligible divergence';
+  $('r-rate').textContent = Number.isFinite(rate) ? (rate > 0 ? '+' : '') + rate.toFixed(3) + ' ' + label : 'unavailable';
+}
+
+function scheduleGrowth(immediate) {
+  clearTimeout(growthTimer);
+  const seq = ++growthSeq;
+  if (immediate) {
+    updateGrowth();
+    return;
+  }
+  $('r-rate').textContent = 'computing…';
+  growthTimer = setTimeout(() => {
+    if (seq === growthSeq) updateGrowth();
+  }, 80);
+}
+
+function reset(immediateGrowth = true) {
+  const driven = isDriven();
   eng.setParams(cfg);
   eng.start(cfg.th1, cfg.th2);
   h = eng.stepSize();
   E0 = eng.energy();
   acc = 0; chunks = 0;
-  // Describe the measured growth without classifying the orbit.
-  const rate = eng.growth(400);
-  const label = rate > 0.03 ? 'exponential divergence' : rate < -0.01 ? 'converging' : 'weak or negligible divergence';
-  $('r-rate').textContent = Number.isFinite(rate) ? (rate > 0 ? '+' : '') + rate.toFixed(3) + ' ' + label : 'unavailable';
-  sx = []; sy = []; symax = 1; dt = []; dv = []; dEvery = 3; trail = [];
+  scheduleGrowth(immediateGrowth);
+  sx = []; sy = []; sxmax = Math.PI; symax = 1;
+  dt = [0]; dv = [Math.log10(Math.max(eng.separation(), SEP_FLOOR))]; dEvery = 3; trail = [];
   $('sec-title').textContent = driven ? 'Strobe section' : 'Poincaré section';
   $('sec-cap').textContent = driven
-    ? 'Angle and angular velocity of pendulum 1, sampled once per drive period after the first 20 periods. One repeated point suggests a limit cycle, several repeating points a longer cycle, and a folded cloud a possible strange attractor.'
-    : 'Angle and angular velocity of pendulum 2, recorded each time pendulum 1 swings up through the vertical. A closed curve suggests regular motion. A cloud of points can indicate chaos.';
+    ? '2D projection of pendulum 1 (θ₁ mod 360°, θ₁′), sampled once per drive period after the first 20 periods. One repeated point suggests a limit cycle, several repeating points a longer cycle, and a folded cloud a possible strange attractor.'
+    : 'Unwrapped relative angle θ₂ − θ₁ and angular velocity θ₂′ of pendulum 2, recorded each time pendulum 1 swings up through the vertical. Keeping θ₂ − θ₁ unwrapped preserves torsional-spring winding states. A closed curve suggests regular motion. A cloud of points can indicate chaos.';
   $('r-drift-wrap').hidden = driven || cfg.zeta > 0;
+  if (paused) draw();
 }
 
 // Advance n steps in chunks of 4, filling the plot buffers after each chunk.
-// A step adds at most one section point and `out` holds 4, so none are dropped.
 function advance(n) {
+  const driven = isDriven();
   for (let done = 0; done < n; done += 4) {
     const pts = eng.advance(Math.min(4, n - done));
     for (let i = 0; i < pts.length && sx.length < 30000; i += 2) {
       sx.push(pts[i]); sy.push(pts[i + 1]);
+      if (!driven && Math.abs(pts[i]) > sxmax) sxmax = Math.ceil(Math.abs(pts[i]) / Math.PI) * Math.PI;
       if (Math.abs(pts[i + 1]) > symax) symax = Math.ceil(Math.abs(pts[i + 1]));
     }
     const m = eng.main();
     trail.push([m[1], m[3]]);
     if (trail.length > 90) trail.shift();
     if (++chunks % dEvery === 0) {
-      dt.push(m[0]); dv.push(Math.log10(Math.max(eng.separation(), 1e-12)));
+      dt.push(m[0]); dv.push(Math.log10(Math.max(eng.separation(), SEP_FLOOR)));
       if (dt.length > 3000) { dt = dt.filter((_, k) => k % 2 === 0); dv = dv.filter((_, k) => k % 2 === 0); dEvery *= 2; }
     }
   }
@@ -246,7 +268,7 @@ function drawStage(col) {
   rod(x2, L * cfg.lambda, m[3], col.p2, 2.5, 9);
 
   // Arc at pivot 1: the drive torque at this instant, its sweep in proportion.
-  if (cfg.drive > 0) {
+  if (isDriven()) {
     const push = cfg.drive * Math.cos(cfg.omega * m[0]) / 2;
     ctx.strokeStyle = col.ink; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x1, py, 16, Math.PI / 2, Math.PI / 2 - push, push > 0); ctx.stroke();
@@ -255,7 +277,7 @@ function drawStage(col) {
   for (const px of [x1, x2]) { ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill(); }
 }
 
-// Shared plot frame: returns mapping functions for the data area.
+// Shared plot frame: returns mapping functions and plot margins for clipping.
 function axes(ctx, W, H, col, xr, yr, xt, yt, xl, yl) {
   const L = 46, R = 20, T = 8, B = 34;
   const X = v => L + (v - xr[0]) / (xr[1] - xr[0]) * (W - L - R);
@@ -268,7 +290,7 @@ function axes(ctx, W, H, col, xr, yr, xt, yt, xl, yl) {
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (const [v, s] of yt) { ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(W - R, Y(v)); ctx.stroke(); ctx.fillText(s, L - 5, Y(v)); }
   ctx.save(); ctx.translate(11, (T + H - B) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillText(yl, 0, 0); ctx.restore();
-  return [X, Y];
+  return [X, Y, { L, R, T, B }];
 }
 
 function niceStep(span) {
@@ -276,28 +298,70 @@ function niceStep(span) {
   return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
 }
 
+const SUP = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+const pow10Label = v => v === 0 ? '1' : '10' + [...String(v)].map(c => SUP[c] ?? c).join('');
+
 function drawDivergence(col) {
   const [ctx, W, H] = fit($('div'));
   const tmax = Math.max(20, dt.length ? dt[dt.length - 1] : 0), st = niceStep(tmax);
   const xt = []; for (let v = 0; v <= tmax; v += st) xt.push([v, String(Math.round(v))]);
-  const sup = { '-': '⁻', 0: '⁰', 2: '²', 4: '⁴', 6: '⁶', 8: '⁸' };
-  const yt = [-8, -6, -4, -2, 0].map(v => [v, v === 0 ? '1' : '10' + [...String(v)].map(c => sup[c]).join('')]);
-  const [X, Y] = axes(ctx, W, H, col, [0, tmax], [-9, 1.5], xt, yt, 'time', 'distance');
+  let minDv = -8, maxDv = 0;
+  for (let i = 0; i < dv.length; i++) {
+    if (dv[i] < minDv) minDv = dv[i];
+    if (dv[i] > maxDv) maxDv = dv[i];
+  }
+  const ymin = Math.min(-9, Math.max(-16, Math.floor(minDv / 2) * 2));
+  const ymax = Math.max(1.5, Math.ceil(maxDv));
+  const yStep = ymax - ymin > 14 ? 4 : 2;
+  const yt = [];
+  for (let v = Math.ceil(ymin / yStep) * yStep; v <= Math.floor(ymax); v += yStep) yt.push([v, pow10Label(v)]);
+  const [X, Y, m] = axes(ctx, W, H, col, [0, tmax], [ymin, ymax], xt, yt, 'time', 'distance');
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(m.L, m.T, W - m.L - m.R, H - m.T - m.B);
+  ctx.clip();
   ctx.strokeStyle = col.p1; ctx.lineWidth = 1.5; ctx.beginPath();
-  for (let i = 0; i < dt.length; i++) { const y = Y(Math.max(dv[i], -9)); i ? ctx.lineTo(X(dt[i]), y) : ctx.moveTo(X(dt[i]), y); }
+  for (let i = 0; i < dt.length; i++) {
+    const y = Y(Math.max(ymin, Math.min(ymax, dv[i])));
+    i ? ctx.lineTo(X(dt[i]), y) : ctx.moveTo(X(dt[i]), y);
+  }
   ctx.stroke();
-  if (dt.length) { ctx.fillStyle = col.p1; ctx.beginPath(); ctx.arc(X(dt[dt.length - 1]), Y(Math.max(dv[dv.length - 1], -9)), 3, 0, TAU); ctx.fill(); }
+  if (dt.length) {
+    const lastY = Y(Math.max(ymin, Math.min(ymax, dv[dv.length - 1])));
+    ctx.fillStyle = col.p1; ctx.beginPath(); ctx.arc(X(dt[dt.length - 1]), lastY, 3, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawSection(col) {
   const [ctx, W, H] = fit($('sec'));
-  const driven = cfg.drive > 0, ys = niceStep(2 * symax);
-  const xt = [-180, -90, 0, 90, 180].map(v => [v * DEG, v + '°']);
+  const driven = isDriven();
+  const xmax = driven ? Math.PI : sxmax;
+  const xmaxDeg = Math.round(xmax / DEG);
+  const xStepDeg = xmaxDeg <= 180 ? 90 : xmaxDeg <= 540 ? 180 : niceStep(2 * xmaxDeg);
+  const xt = [];
+  for (let d = -Math.floor(xmaxDeg / xStepDeg) * xStepDeg; d <= xmaxDeg; d += xStepDeg) xt.push([d * DEG, d + '°']);
+  const ys = niceStep(2 * symax);
   const yt = []; for (let v = -Math.floor(symax / ys) * ys; v <= symax; v += ys) yt.push([v, String(+v.toFixed(2))]);
-  const [X, Y] = axes(ctx, W, H, col, [-Math.PI, Math.PI], [-symax, symax], xt, yt, driven ? 'θ₁' : 'θ₂', driven ? 'ω₁' : 'ω₂');
+  const [X, Y, m] = axes(ctx, W, H, col, [-xmax, xmax], [-symax, symax], xt, yt, driven ? 'θ₁' : 'θ₂ − θ₁', driven ? 'θ₁′' : 'θ₂′');
+  if (driven && sx.length === 0) {
+    const period = TAU / Math.abs(cfg.omega);
+    const done = Math.min(TRANSIENT_PERIODS, Math.floor(eng.main()[0] / period));
+    ctx.fillStyle = col.muted;
+    ctx.font = '12px "IBM Plex Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`Skipping transient (period ${done} / ${TRANSIENT_PERIODS})`, (m.L + W - m.R) / 2, (m.T + H - m.B) / 2);
+    return;
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(m.L, m.T, W - m.L - m.R, H - m.T - m.B);
+  ctx.clip();
   ctx.fillStyle = driven ? col.p1 : col.p2;
   const r = sx.length < 200 ? 2.5 : 1.2;
   for (let i = 0; i < sx.length; i++) ctx.fillRect(X(sx[i]) - r / 2, Y(sy[i]) - r / 2, r, r);
+  ctx.restore();
 }
 
 function draw() {
@@ -310,7 +374,21 @@ function draw() {
   $('r-drift').textContent = (E - E0).toExponential(1);
 }
 
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+}
+
+function startLoop() {
+  if (rafId || paused) return;
+  last = performance.now();
+  rafId = requestAnimationFrame(frame);
+}
+
 function frame(now) {
+  rafId = 0;
   const elapsed = Math.min(0.05, (now - last) / 1000); last = now;
   if (!paused) {
     // The speed slider is log10 of model time units per second; acc is model time owed.
@@ -318,9 +396,9 @@ function frame(now) {
     const n = Math.min(4000, Math.floor(acc / h));
     acc -= n * h;
     advance(n);
+    draw();
+    rafId = requestAnimationFrame(frame);
   }
-  draw();
-  requestAnimationFrame(frame);
 }
 
 const FMT = { th1: v => v + '°', th2: v => v + '°', omega: v => (+v).toFixed(3), speed: v => (10 ** v).toFixed(v < 1 ? 1 : 0) + ' /s', zeta: v => (+v).toFixed(3) };
@@ -336,21 +414,27 @@ function start(saved) {
   PRESETS.forEach((p, i) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = p.label; b.dataset.key = p.key;
-    b.onclick = () => { apply(p, i); reset(); syncControls(); };
+    b.onclick = () => { apply(p, i); reset(true); syncControls(); draw(); };
     $('presets').append(b);
   });
   apply(PRESETS[2], 2);
   if (saved && typeof saved.kappa === 'number') Object.assign(cfg, saved);
   for (const f of FIELDS) $(f).oninput = e => {
     cfg[f] = +e.target.value;
-    if (f !== 'speed') { cfg.preset = ''; reset(); }
+    if (f !== 'speed') { cfg.preset = ''; reset(false); }
     syncControls();
+    if (paused) draw();
   };
-  $('pause').onclick = () => { paused = !paused; syncControls(); };
-  $('restart').onclick = () => { reset(); };
+  $('pause').onclick = () => {
+    paused = !paused;
+    syncControls();
+    if (paused) { stopLoop(); draw(); } else startLoop();
+  };
+  $('restart').onclick = () => { reset(true); draw(); };
+  window.addEventListener('resize', () => { if (paused) draw(); });
   $('engine').textContent = `The physics is a ${(eng.size / 1024).toFixed(0)} KB WebAssembly module compiled from Blood.`;
-  reset(); syncControls();
-  requestAnimationFrame(t => { last = t; frame(t); });
+  reset(true); syncControls(); draw();
+  startLoop();
 }
 
 // Optional host hook for keeping the settings across reloads. Where the host does

@@ -27,7 +27,9 @@ except Speed restarts the run from the release angles.
 All presets use λ = 1. The page opens on Chaos.
 
 **The twin.** Next to the two pendula the page integrates a second copy of the system
-whose pendulum 1 starts 10⁻⁸ rad away. It is drawn in grey. Watch how this tiny change grows or shrinks, then compare the section plot.
+perturbed by a total distance of 10⁻⁸ rad (`0.8×10⁻⁸` on θ₁ and `0.6×10⁻⁸` on θ₂).
+It is drawn in grey. Watch how this tiny change grows or shrinks, then compare the
+section plot.
 
 **Separation from the twin** (left plot). Distance between the system and its twin in
 (θ₁, θ₁′, θ₂, θ₂′), on a log scale against time. A straight rising segment indicates exponential
@@ -38,27 +40,34 @@ Once the twin is far away, the slope no longer measures local growth.
 
 **Section** (right plot). A way to see a long run as a set of dots.
 
-- No drive (Poincaré section): one dot, at (θ₂, θ₂′), each time pendulum 1 passes
-  straight down while moving in the positive direction. A closed curve suggests
-  regular motion. A cloud of points can indicate chaos.
-- With a drive (strobe section): one dot, at (θ₁, θ₁′), once per drive period, after
-  the first 20 periods are skipped. One repeating dot suggests a limit cycle, several repeating dots
-  a longer cycle, and a folded cloud a possible strange attractor.
+- No drive (Poincaré section): one dot, at (θ₂ − θ₁, θ₂′), each time pendulum 1 passes
+  straight down while moving in the positive direction. Keeping θ₂ − θ₁ unwrapped
+  preserves distinct torsional-spring winding states while staying invariant under
+  simultaneous 2π shifts of both pendula. The x-axis stays at [−180°, 180°] when all
+  points fit and expands symmetrically when relative angles exceed ±180°. A closed
+  curve suggests regular motion. A cloud of points can indicate chaos.
+- With a drive (strobe section): a 2D projection, at (θ₁ mod 360°, θ₁′), once per drive
+  period, after the first 20 periods are skipped. One repeating dot suggests a limit
+  cycle, several repeating dots a longer cycle, and a folded cloud a possible strange
+  attractor.
 
 **Readouts.** `t` is model time. `energy` is the total mechanical energy. `drift` is
 the change in energy since the release; it appears only with no damping and no drive,
 where the energy should be constant, so it shows the integrator's error. `growth rate`
-estimates the finite-time growth of a small perturbation over the first 400 time
-units. A separate twin starts displaced in θ₁. About once per time unit the
-estimator records the natural log of the distance ratio and restores the original
-distance along the current separation direction. It divides the sum by elapsed
-time. Longer intervals can let damping erase the difference in floating-point
-arithmetic. If the difference vanishes, the page reports “unavailable”.
+estimates the finite-time growth of a small perturbation over 400 time units. For damped
+driven runs it first integrates and renormalizes through a warmup transient of up to 20
+drive periods (capped at 200 time units) so chaotic transients do not mask a periodic
+attractor. A separate twin starts displaced by `0.8×10⁻⁸` in θ₁ and `0.6×10⁻⁸` in θ₂
+(total distance 10⁻⁸ rad). About once per time unit the estimator records the natural log
+of the distance ratio and restores the original distance along the current separation
+direction. It divides the sum by elapsed time. Longer intervals can let damping erase
+the difference in floating-point arithmetic. If the difference vanishes, the page reports
+“unavailable”.
 
 The page labels rates above 0.03 “exponential divergence”, below −0.01
 “converging”, and the rest “weak or negligible divergence”. These thresholds
-describe a finite run. The perturbation can miss the fastest-growing direction,
-especially with κ = 0 when the second pendulum evolves independently.
+describe a finite run. The initial perturbation still samples a single direction in
+phase space, so a finite run can miss the fastest-growing direction early on.
 
 ### Why does Regular have a positive growth rate?
 
@@ -67,9 +76,9 @@ which tends to zero. Running the compiled module for longer spans gives:
 
 | Model time | Beats | Regular |
 |---:|---:|---:|
-| 400 | 0.006540 | 0.010814 |
-| 1,600 | 0.002498 | 0.003545 |
-| 6,400 | 0.000843 | 0.001121 |
+| 400 | 0.006063 | 0.010346 |
+| 1,600 | 0.002360 | 0.003422 |
+| 6,400 | 0.000813 | 0.001079 |
 
 Both estimates fall toward zero. Compare this trend with the closed curve in
 the Regular section before interpreting a small positive value as chaos.
@@ -90,7 +99,7 @@ units of √(l₁/g) and energy in units of m g l₁.
 |---|---|---|---|
 | κ | `kappa` | 0 to 2 | coupling strength: torsional spring stiffness k / (m g l₁) |
 | λ | `lambda` | 0.5 to 2 | length ratio l₂/l₁ |
-| ζ | `zeta` | 0 to 0.5 | damping ratio: a −2ζθ′ term on each pendulum |
+| ζ | `zeta` | 0 to 0.5 | linear velocity decay rate: a −2ζθ′ term on each pendulum (equals damping ratio when λ = 1; pendulum 2 has effective damping ratio ζ√λ) |
 | A | `drive` | 0 to 2 | drive torque amplitude on pendulum 1 |
 | Ω | `omega` | 0.1 to 3 | drive angular frequency |
 
@@ -118,7 +127,7 @@ two arguments, a pointer and a length.
 | Export | Arguments | Result |
 |---|---|---|
 | `pendula_preset` | index, preset `out` | 1 and fills `out`, or 0 if there is no such preset |
-| `pendula_start` | `state`, `twin`, θ₁, θ₂ in degrees | sets `state` to rest at those angles and `twin` 10⁻⁸ rad away |
+| `pendula_start` | `state`, `twin`, θ₁, θ₂ in degrees | sets `state` to rest at those angles and `twin` 10⁻⁸ rad away (`0.8×10⁻⁸` on θ₁, `0.6×10⁻⁸` on θ₂) |
 | `pendula_step_size` | `params` | the step size for those parameters |
 | `pendula_advance` | `state`, `twin`, `params`, n, section `out` | advances both by n steps in place; returns the number of section points written |
 | `pendula_separation` | `state`, `twin` | distance between them |
@@ -181,9 +190,13 @@ The separate [compatibility workflow](.github/workflows/compatibility.yml) runs 
   model's spring is torsional. The two agree only for small angles.
 - The section plot stops adding points at 30,000.
 - The twin is never pulled back on the page. Once it has fully separated, the left plot
-  has nothing more to say, and in chaotic runs the line leaves the top of the plot.
-- The growth rate is a finite-time estimate from the release, so it includes the
-  transient. The readout uses fixed thresholds.
+  has nothing more to say; both plots clip to their axes and auto-expand their vertical
+  range (down to 10⁻¹⁶ on the separation plot).
+- The growth rate is a finite-time estimate; for damped driven runs it skips a warmup
+  of up to 20 drive periods (capped at 200 time units), while undriven runs start from
+  release. The readout uses fixed thresholds.
+- The driven strobe section is a 2D projection of a 4D map onto (θ₁ mod 360°, θ₁′), so
+  distinct winding states of θ₁ and θ₂ are projected together.
 - The step size is fixed. With no damping or drive, the `drift` readout shows how well
   energy is conserved.
 
