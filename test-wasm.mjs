@@ -12,6 +12,7 @@ const presets = [
   [0.3, 1, 0, 0, 1, 170, -120],
   [0.2, 1, 0.1, 0.6, 1.2, 6, 0],
   [0.1, 1, 0.25, 1.35, 0.667, 6, 0],
+  [0.05, 1, 0, 0, 1, 90, 0],
 ];
 assert.equal(engine.preset(presets.length), null);
 for (const [i, [kappa, lambda, zeta, drive, omega, th1, th2]] of presets.entries()) {
@@ -25,7 +26,7 @@ for (const [i, [kappa, lambda, zeta, drive, omega, th1, th2]] of presets.entries
   const rate = engine.growth(400);
   console.log('preset', i, 'growth', rate);
   assert.ok(Number.isFinite(rate));
-  if (i < 2) {
+  if (i < 2 || i === 5) {
     const medium = engine.growth(1600), long = engine.growth(6400);
     assert.ok(rate < 0.03 && rate > medium && medium > long && long > 0);
   } else {

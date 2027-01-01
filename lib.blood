@@ -71,7 +71,8 @@ const MAX_ADVANCE_STEPS: u64 = 1000000
 // ---- Presets ----
 
 /// The page's presets, in the order the page lists them:
-/// 0 beats, 1 regular, 2 chaos, 3 limit cycle, 4 strange attractor.
+/// 0 beats, 1 regular, 2 chaos, 3 limit cycle, 4 strange attractor, 5 trapped beat.
+/// The page shows 5 next to 0; the numbers stay put so earlier ones keep their index.
 pub fn preset(i: u64) -> Option<Preset> {
     match i {
         0 => .Some(undriven(0.05, 35.0, 0.0)),
@@ -79,6 +80,8 @@ pub fn preset(i: u64) -> Option<Preset> {
         2 => .Some(undriven(0.3, 170.0, -120.0)),
         3 => .Some(Preset { params: Params { kappa: 0.2, lambda: 1.0, zeta: 0.1, drive: 0.6, omega: 1.2 }, th1: 6.0, th2: 0.0 }),
         4 => .Some(Preset { params: Params { kappa: 0.1, lambda: 1.0, zeta: 0.25, drive: 1.35, omega: 0.667 }, th1: 6.0, th2: 0.0 }),
+        // The beats spring with a swing too large for the beat to complete.
+        5 => .Some(undriven(0.05, 90.0, 0.0)),
         _ => .None,
     }
 }

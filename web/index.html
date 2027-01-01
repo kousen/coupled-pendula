@@ -85,7 +85,6 @@ details p + p { margin-top: 8px; }
 @media (max-width: 510px) {
   .presets { display: grid; width: 100%; grid-template-columns: repeat(6, 1fr); }
   .presets button { grid-column: span 2; padding-inline: 4px; }
-  .presets button:nth-child(n+4) { grid-column: span 3; }
   .buttons { width: 100%; }
   .buttons button { flex: 1; }
 }
@@ -187,10 +186,13 @@ const $ = id => document.getElementById(id);
 const TRANSIENT_PERIODS = 20;
 const SEP_FLOOR = 1e-16;
 
-// Labels and notes for the presets. The numbers come from preset(i) in lib.blood, in this order.
+// Labels and notes for the presets. The numbers come from preset(i) in lib.blood, where i is
+// the entry's own `i` when it has one, and otherwise its place in Blood's order (see index()).
 const PRESETS = [
   { key: 'beats', label: 'Beats', speed: 1,
     note: 'A weak spring and a small swing. The motion passes slowly from one pendulum to the other and back. The twin stays close.' },
+  { key: 'trapped', label: 'Trapped beat', speed: 1, i: 5,
+    note: 'The same weak spring, released from 90°. A pendulum swings more slowly at large angles, so the two fall out of step and the beat fails: most of the motion stays in pendulum 1. Compare with Beats.' },
   { key: 'regular', label: 'Regular', speed: 1.1,
     note: 'A stiffer spring and a large swing, still regular. The section points fall on a closed curve and the twin drifts away only slowly.' },
   { key: 'chaos', label: 'Chaos', speed: 1.1,
@@ -473,14 +475,16 @@ function syncControls() {
 }
 
 function start(saved) {
-  const apply = (p, i) => Object.assign(cfg, eng.preset(i), { speed: p.speed, preset: p.key });
+  // Blood's preset number: explicit for a preset shown out of Blood's order.
+  const index = p => p.i ?? PRESETS.filter(q => q.i === undefined).indexOf(p);
+  const apply = p => Object.assign(cfg, eng.preset(index(p)), { speed: p.speed, preset: p.key });
   PRESETS.forEach((p, i) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = p.label; b.dataset.key = p.key;
-    b.onclick = () => { apply(p, i); reset(true); syncControls(); draw(); };
+    b.onclick = () => { apply(p); reset(true); syncControls(); draw(); };
     $('presets').append(b);
   });
-  apply(PRESETS[2], 2);
+  apply(PRESETS.find(p => p.key === 'chaos'));
   if (saved && typeof saved.kappa === 'number') Object.assign(cfg, saved);
   for (const f of FIELDS) $(f).oninput = e => {
     cfg[f] = +e.target.value;

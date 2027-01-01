@@ -14,7 +14,7 @@ the preset values all come from the Blood code.
 **Try the alternate interface.** The
 [`experiment/blood-ui-web` branch](https://github.com/kousen/coupled-pendula/tree/experiment/blood-ui-web/ui-lab#run-locally)
 uses Blood’s `ui.web` library to draw the pendula, controls and plots in a more
-compact layout. It runs the same physics and includes all five presets. Follow
+compact layout. It runs the same physics and includes the five presets it was built with. Follow
 the linked instructions to build it locally. The live demo keeps the original
 interface for its smaller download, more detailed plots and native browser controls.
 
@@ -26,12 +26,34 @@ except Speed restarts the run from the release angles.
 | Preset | κ | ζ | A | Ω | Release θ₁, θ₂ | What it shows |
 |---|---|---|---|---|---|---|
 | Beats | 0.05 | 0 | 0 | – | 35°, 0° | A weak spring: the swing passes slowly from one pendulum to the other and back. |
+| Trapped beat | 0.05 | 0 | 0 | – | 90°, 0° | The same weak spring with a larger swing: the beat fails and most of the motion stays in pendulum 1. |
 | Regular | 0.3 | 0 | 0 | – | 90°, 0° | A large swing that is still regular: section points fall on a closed curve. |
 | Chaos | 0.3 | 0 | 0 | – | 170°, −120° | Released near the top: the twin separates exponentially and section points fill an area. |
 | Limit cycle | 0.2 | 0.1 | 0.6 | 1.2 | 6°, 0° | Damped and driven: the motion settles on one closed orbit and the section collapses to a point. |
 | Strange attractor | 0.1 | 0.25 | 1.35 | 0.667 | 6°, 0° | A stronger, slower drive: the motion never repeats and the section traces a folded shape. |
 
 All presets use λ = 1. The page opens on Chaos.
+
+### Nonlinear beating
+
+Beats and Trapped beat use the same spring and differ only in the release angle. A
+pendulum's frequency falls as its swing grows. Once pendulum 1 is detuned from the
+resting pendulum 2 by more than the weak coupling can bridge, the two are no longer in
+resonance and the energy cannot cross. The table gives the largest share of the
+starting energy that pendulum 2 ever holds over 1,500 time units, with pendulum 2
+released at 0°.
+
+| Release θ₁ | κ = 0.05 | κ = 0.02 |
+|---|---|---|
+| 35° | all | all |
+| 50° | all | 27% |
+| 70° | all | 6% |
+| 80° | 32% | 4% |
+| 90° | 19% | 3% |
+| 130° | 6% | 1% |
+
+The threshold is sharp and moves to smaller angles as the coupling weakens. To see it
+on the page, pick Beats and raise release angle 1 past about 75°.
 
 **The twin.** Next to the two pendula the page integrates a second copy of the system
 perturbed by a total distance of 10⁻⁸ rad (`0.8×10⁻⁸` on θ₁ and `0.6×10⁻⁸` on θ₂).
