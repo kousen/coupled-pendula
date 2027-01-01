@@ -11,6 +11,13 @@ a WebAssembly module of about 22 KB. The page draws and handles the controls. Th
 integration, the energy, the twin separation, the growth rate, the section points and
 the preset values all come from the Blood code.
 
+**Try the alternate interface.** The
+[`experiment/blood-ui-web` branch](https://github.com/kousen/coupled-pendula/tree/experiment/blood-ui-web/ui-lab#run-locally)
+uses Blood’s `ui.web` library to draw the pendula, controls and plots in a more
+compact layout. It runs the same physics and includes all five presets. Follow
+the linked instructions to build it locally. The live demo keeps the original
+interface for its smaller download, more detailed plots and native browser controls.
+
 ## What you see
 
 Each preset button loads a set of parameters and release angles. Moving any slider
